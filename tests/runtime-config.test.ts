@@ -132,6 +132,12 @@ test('search URL is absent by default and validated when configured', () => {
   );
 });
 
+test('document tools are disabled unless explicitly enabled', () => {
+  assert.equal(loadRuntimeConfig({}).enableDocumentTools, undefined);
+  assert.equal(loadRuntimeConfig({ CONCHBASE_ENABLE_DOCUMENT_TOOLS: '0' }).enableDocumentTools, undefined);
+  assert.equal(loadRuntimeConfig({ CONCHBASE_ENABLE_DOCUMENT_TOOLS: '1' }).enableDocumentTools, true);
+});
+
 test('rejects invalid ports before the server starts', () => {
   for (const port of ['', '0', '65536', '3.5', '1e3', '0x10', 'abc']) {
     assert.throws(
