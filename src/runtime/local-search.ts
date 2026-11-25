@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { contentDigest } from './digest.js';
 import { containsSecretLike } from './secret-filter.js';
@@ -20,7 +20,7 @@ const MAX_FILE_BYTES = 64 * 1024;
 const MAX_CONTEXT_CHARS = 300;
 const MAX_SUMMARY_CHARS = 12_000;
 const TIME_BUDGET_MS = 2_000;
-const CANDIDATE_HOSTILE_REGEX = /(?:\([^)]*[+*][^)]*\)\s*[+*])|(?:\([^)]*\|[^)]*\)\s*[+*])/;
+const CANDIDATE_HOSTILE_REGEX = /(?:\([^)]*[+*][^)]*\)\s*[+*])|(?:\([^)]*\|[^)]*\)\s*[+*])|\{\s*\d+\s*,/;
 
 const definitions: readonly ToolDefinition[] = Object.freeze([
   Object.freeze({
@@ -134,6 +134,7 @@ function walkFiles(root: string, start: string): { files: WalkedFile[]; truncate
     relative: path.relative(root, start) || '.',
     depth: 0,
   }];
+  const displayPath = (absolute: string): string => path.relative(root, absolute) || '.';
   let internalTruncated = false;
   while (queue.length > 0) {
     if (Date.now() > deadline || files.length >= MAX_ENTRIES) {
@@ -151,7 +152,7 @@ function walkFiles(root: string, start: string): { files: WalkedFile[]; truncate
       continue;
     }
     if (stats.isFile()) {
-      files.push({ absolute: current.absolute, relative: current.relative });
+      files.push({ absolute: current.absolute, relative: displayPath(current.absolute) });
       continue;
     }
     if (!stats.isDirectory() || current.depth >= MAX_DEPTH) {
@@ -179,27 +180,42 @@ function limitReached(matchCount: number, limit: number): boolean {
   return matchCount > 0 && matchCount >= limit;
 }
 
-function readTextFile(absolute: string): string | undefined {
+function readTextFile(absolute: string): { text: string; truncated: boolean } | undefined {
+  let descriptor: number | undefined;
   try {
     const stats = statSync(absolute);
-    if (!stats.isFile() || stats.size > MAX_FILE_BYTES) return undefined;
-    const buffer = readFileSync(absolute);
-    if (buffer.includes(0)) return undefined;
-    return buffer.toString('utf8');
+    if (!stats.isFile() || stats.isSymbolicLink()) return undefined;
+    if (stats.size > MAX_FILE_BYTES) {
+      return { text: '', truncated: true };
+    }
+    if (realpathSync(absolute) !== absolute) return undefined;
+    descriptor = openSync(absolute, 'r', 0o100);
+    const buffer = Buffer.alloc(MAX_FILE_BYTES);
+    const bytesRead = readSync(descriptor, buffer, 0, MAX_FILE_BYTES, 0);
+    const slice = buffer.subarray(0, bytesRead);
+    const firstZero = slice.indexOf(0);
+    const textSlice = firstZero === -1 ? slice : slice.subarray(0, firstZero);
+    return {
+      text: textSlice.toString('utf8'),
+      truncated: bytesRead >= MAX_FILE_BYTES || firstZero !== -1,
+    };
   } catch {
     return undefined;
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
   }
 }
 
-function summary(lines: string): string {
+function summary(lines: string): { text: string; truncated: boolean } {
+  const truncated = lines.length > MAX_SUMMARY_CHARS;
   const text = lines.slice(0, MAX_SUMMARY_CHARS);
   return containsSecretLike(text)
-    ? 'Local search result withheld: secret-like content detected.'
-    : text;
+    ? { text: 'Local search result withheld: secret-like content detected.', truncated: false }
+    : { text, truncated };
 }
 
 export function createLocalSearchTools(options: { root: string }): ToolProvider {
-  const root = path.resolve(options.root);
+  const root = realpathSync(path.resolve(options.root));
 
   function searchWorkspace(args: ToolArguments): ToolExecutionResult {
     const relative = optionalString(args, 'path', '.');
@@ -214,31 +230,35 @@ export function createLocalSearchTools(options: { root: string }): ToolProvider 
     const include = optionalString(args, 'include') ? globToRegExp(optionalString(args, 'include')) : undefined;
     const exclude = optionalString(args, 'exclude') ? globToRegExp(optionalString(args, 'exclude')) : undefined;
     const walked = walkFiles(root, start);
-    const lines: string[] = [];
+    const resultLines: string[] = [];
     let matchCount = 0;
     let skipped = 0;
+    let fileTruncated = false;
     for (const file of walked.files) {
       if (include && !include.test(path.basename(file.relative))) continue;
       if (exclude && exclude.test(path.basename(file.relative))) continue;
-      const text = readTextFile(file.absolute);
-      if (text === undefined) {
+      const fileContent = readTextFile(file.absolute);
+      if (fileContent === undefined) {
         skipped += 1;
         continue;
       }
-      for (const line of text.split(/\r?\n/)) {
+      fileTruncated = fileContent.truncated;
+      const sourceLines = fileContent.text.split(/\r?\n/);
+      if (fileTruncated) sourceLines.pop();
+      for (const line of sourceLines) {
         if (!matcher(line)) continue;
         matchCount += 1;
-        lines.push(`${file.relative}: ${line.slice(0, MAX_CONTEXT_CHARS)}`);
+        resultLines.push(`${file.relative}: ${line.slice(0, MAX_CONTEXT_CHARS)}`);
         if (matchCount >= maxMatches) break;
       }
       if (matchCount >= maxMatches) break;
     }
-    const resultSummary = summary(lines.join('\n'));
+    const { text: resultSummary, truncated: outputTruncated } = summary(resultLines.join('\n'));
     const secretWithheld = resultSummary.startsWith('Local search result withheld');
     let status: 'ok' | 'empty' | 'truncated' | 'secret_withheld' = 'ok';
     if (secretWithheld) status = 'secret_withheld';
-    else if (matchCount === 0 && !walked.truncated) status = 'empty';
-    else if (walked.truncated || limitReached(matchCount, maxMatches)) status = 'truncated';
+    else if (walked.truncated || outputTruncated || fileTruncated || limitReached(matchCount, maxMatches)) status = 'truncated';
+    else if (matchCount === 0) status = 'empty';
     return withToolStatus({
       ok: true,
       summary: resultSummary,
@@ -250,6 +270,8 @@ export function createLocalSearchTools(options: { root: string }): ToolProvider 
       matchCount,
       filesScanned: walked.files.length,
       skipped,
+      outputTruncated,
+      fileTruncated,
     });
   }
 
@@ -265,12 +287,12 @@ export function createLocalSearchTools(options: { root: string }): ToolProvider 
       matches.push(file.relative);
       if (matches.length >= maxEntries) break;
     }
-    const resultSummary = summary(matches.length === 0 ? 'No matching files.' : matches.join('\n'));
+    const { text: resultSummary, truncated: outputTruncated } = summary(matches.length === 0 ? 'No matching files.' : matches.join('\n'));
     const secretWithheld = resultSummary.startsWith('Local search result withheld');
     let status: 'ok' | 'empty' | 'truncated' | 'secret_withheld' = 'ok';
     if (secretWithheld) status = 'secret_withheld';
     else if (matches.length === 0 && !walked.truncated) status = 'empty';
-    else if (walked.truncated || limitReached(matches.length, maxEntries)) status = 'truncated';
+    else if (walked.truncated || outputTruncated || limitReached(matches.length, maxEntries)) status = 'truncated';
     return withToolStatus({
       ok: true,
       summary: resultSummary,
@@ -281,6 +303,7 @@ export function createLocalSearchTools(options: { root: string }): ToolProvider 
       path: relative,
       matchCount: matches.length,
       filesScanned: walked.files.length,
+      outputTruncated,
     });
   }
 

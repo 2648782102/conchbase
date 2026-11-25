@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -94,6 +94,15 @@ test('stronger local search is registered alongside the unchanged text_search', 
     await runtime.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('CLI tool assembly forwards the configured search backend', async () => {
+  const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+  const sites = [...source.matchAll(/createToolRuntime\(\{[\s\S]*?\n\s*\}\)/g)].map((match) => match[0]);
+  assert.equal(sites.length, 2);
+  for (const site of sites) {
+    assert.match(site, /searchUrl: config\.searchUrl/);
   }
 });
 

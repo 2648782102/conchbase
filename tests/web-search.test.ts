@@ -153,6 +153,19 @@ test('web_search withholds secret-like output everywhere', async () => {
   assert.doesNotMatch(result.digest, /sk-/);
 });
 
+test('web_search withholds secret-like URL targets even without prose context', async () => {
+  const secretUrl = 'https://example.com/p/sk_live_abcd1234efgh';
+  const tool = makeTool({
+    fetch: jsonFetch({
+      results: [{ title: 'Page', url: secretUrl, snippet: 'Visible text.' }],
+    }),
+  });
+  const result = await tool.invoke('web_search', { query: 'x' });
+  assert.equal(result.evidence?.facts.status, 'secret_withheld');
+  assert.equal(String(result.summary).includes('sk_live_abcd1234efgh'), false);
+  assert.doesNotMatch(JSON.stringify(result.evidence?.facts), /sk_live_/);
+});
+
 test('web_search reports empty, truncated, unavailable, and partial states', async () => {
   const empty = await makeTool({ fetch: jsonFetch({ results: [] }) }).invoke('web_search', { query: 'x' });
   assert.equal(empty.evidence?.facts.status, 'empty');

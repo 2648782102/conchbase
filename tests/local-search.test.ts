@@ -31,6 +31,32 @@ test('search_workspace keeps text_search behavior separate and bounded', () => {
   }
 });
 
+test('local search marks oversized file reads as truncated', async () => {
+  const root = workspace();
+  try {
+    writeFileSync(path.join(root, 'large.txt'), `needle ${'x'.repeat(70_000)}`);
+    const result = await createLocalSearchTools({ root }).invoke('search_workspace', { path: 'large.txt', pattern: 'needle' });
+    assert.equal(result.evidence?.facts.status, 'truncated');
+    assert.equal(result.evidence?.facts.fileTruncated, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('local search marks summary output truncation', async () => {
+  const root = workspace();
+  try {
+    writeFileSync(path.join(root, 'many.txt'), Array.from({ length: 100 }, (_, index) => `needle ${index} ${'x'.repeat(300)}`).join('\n'));
+    const result = await createLocalSearchTools({ root }).invoke('search_workspace', {
+      path: 'many.txt', pattern: 'needle', maxMatches: 40,
+    });
+    assert.equal(result.evidence?.facts.status, 'truncated');
+    assert.equal(result.evidence?.facts.outputTruncated, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('search_workspace matches literal and regex patterns with bounded context', async () => {
   const root = workspace();
   try {
@@ -90,6 +116,10 @@ test('local search refuses oversized or hostile regex work', async () => {
       (cause: unknown) => cause instanceof ToolRejectedError && cause.code === 'invalid_arguments',
     );
     await assert.rejects(
+      async () => await tools.invoke('search_workspace', { pattern: '^(a+){2,}$', mode: 'regex' }),
+      (cause: unknown) => cause instanceof ToolRejectedError && cause.code === 'invalid_arguments',
+    );
+    await assert.rejects(
       async () => await tools.invoke('find_files', { pattern: '*', maxEntries: 1000 }),
       (cause: unknown) => cause instanceof ToolRejectedError && cause.code === 'invalid_arguments',
     );
@@ -111,6 +141,7 @@ test('local search reports empty and truncated states', async () => {
 
     const fileTruncated = await tools.invoke('find_files', { pattern: '*', maxEntries: 1 });
     assert.equal(fileTruncated.evidence?.facts.status, 'truncated');
+
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

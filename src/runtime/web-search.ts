@@ -1,7 +1,7 @@
 import { isIP } from 'node:net';
 import { contentDigest } from './digest.js';
 import { createBoundedResourceFetcher, isForbiddenAddress, type HttpFetchOptions } from './http-fetch-boundary.js';
-import { containsSecretLike } from './secret-filter.js';
+import { containsSecretLike, containsSensitiveUrlTarget } from './secret-filter.js';
 import { requiredString } from './tool-parameter.js';
 import {
   ToolRejectedError,
@@ -135,8 +135,9 @@ function sourceId(url: URL): string {
 }
 
 function isSecretLikeResult(result: SearchResult): boolean {
-  return [result.title, result.url, result.snippet, result.date ?? '', result.sourceId]
-    .some((value) => containsSecretLike(value));
+  return [result.title, result.snippet, result.date ?? '', result.sourceId]
+    .some((value) => containsSecretLike(value))
+    || containsSensitiveUrlTarget(result.url);
 }
 
 function formatSummary(results: readonly SearchResult[], limit: number, requested: number): string {
@@ -157,10 +158,7 @@ function formatSummary(results: readonly SearchResult[], limit: number, requeste
 
 export function createBuiltinWebSearchTool(options: WebSearchToolOptions): ToolProvider {
   const searchUrl = requireSearchUrl(options.searchUrl);
-  const fetchBoundedResource = createBoundedResourceFetcher({
-    ...options,
-    allowLoopbackFirstHop: true,
-  });
+  const fetchBoundedResource = createBoundedResourceFetcher(options);
 
   async function search(args: ToolArguments): Promise<ToolExecutionResult> {
     const query = requiredString(args, 'query').trim();
@@ -175,7 +173,7 @@ export function createBuiltinWebSearchTool(options: WebSearchToolOptions): ToolP
     let truncated = false;
     let fetchFailed = false;
     try {
-      const resource = await fetchBoundedResource(target, 'GET');
+      const resource = await fetchBoundedResource(target, 'GET', true);
       body = resource.body;
       truncated = resource.truncated;
       if (resource.status >= 300) {
