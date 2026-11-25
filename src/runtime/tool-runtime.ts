@@ -6,6 +6,8 @@ import { createGitReadTools } from './git-tools.js';
 import { PluginRegistry, type PluginDefinition } from './plugin-registry.js';
 import { loadPluginDirectory } from './plugin-loader.js';
 import { createBuiltinHttpTools } from './http-tools.js';
+import { createBuiltinWebSearchTool } from './web-search.js';
+import { createLocalSearchTools } from './local-search.js';
 
 export interface ToolRuntime {
   readonly tools: ToolProvider;
@@ -36,6 +38,8 @@ export async function createToolRuntime(options: {
    * machine, so it is opt-in like git rather than part of the default surface.
    */
   readonly enableHttp?: boolean;
+  /** Loopback search backend for the opt-in `web_search` tool. */
+  readonly searchUrl?: string;
   /**
    * Whether outbound HTTP may reach private, loopback, and link-local addresses.
    *
@@ -45,12 +49,20 @@ export async function createToolRuntime(options: {
   readonly allowPrivateNetworks?: boolean;
 }): Promise<ToolRuntime> {
   const builtins = createBuiltinReadTools({ root: options.root });
+  const localSearch = createLocalSearchTools({ root: options.root });
   const writes = options.allowWrites ? createBuiltinWriteTools({ root: options.root }) : null;
   // Git is a read-only provider layered on the filesystem tools. It is opt-in
   // because it executes a subprocess, unlike every other built-in tool.
   const git = options.enableGit ? createGitReadTools({ root: options.root }) : null;
-  const http = options.enableHttp
-    ? createBuiltinHttpTools({ allowPrivateNetworks: options.allowPrivateNetworks === true })
+  const httpOptions = {
+    allowPrivateNetworks: options.allowPrivateNetworks === true,
+  };
+  const http = options.enableHttp ? createBuiltinHttpTools(httpOptions) : null;
+  const search = options.enableHttp && options.searchUrl
+    ? createBuiltinWebSearchTool({
+      ...httpOptions,
+      searchUrl: options.searchUrl,
+    })
     : null;
   const loaded = options.pluginsDirectory ? loadPluginDirectory({ directory: options.pluginsDirectory }) : null;
   const definitions = [
@@ -67,9 +79,11 @@ export async function createToolRuntime(options: {
     : null;
   const providers = [
     builtins,
+    localSearch,
     ...(writes ? [writes] : []),
     ...(git ? [git] : []),
     ...(http ? [http] : []),
+    ...(search ? [search] : []),
     ...(pluginProvider ? [pluginProvider] : []),
   ];
   const baseTools = providers.length === 1 ? builtins : combineToolProviders(providers);

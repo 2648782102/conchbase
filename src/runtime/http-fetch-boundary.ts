@@ -13,6 +13,11 @@ export interface HttpFetchOptions {
   readonly timeoutMs?: number;
   readonly maxBytes?: number;
   readonly allowPrivateNetworks?: boolean;
+  /**
+   * Allows the operator-configured first hop to be loopback while every
+   * redirect keeps the normal private-network check.
+   */
+  readonly allowLoopbackFirstHop?: boolean;
   readonly resolve?: (hostname: string) => Promise<readonly string[]>;
   readonly allowedContentTypes?: RegExp;
 }
@@ -108,6 +113,7 @@ export function createBoundedResourceFetcher(options: HttpFetchOptions = {}) {
   const timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(1_000, options.timeoutMs ?? DEFAULT_TIMEOUT_MS));
   const maxBytes = Math.max(1_024, Math.min(MAX_HTTP_BYTES, options.maxBytes ?? MAX_HTTP_BYTES));
   const allowPrivateNetworks = options.allowPrivateNetworks === true;
+  const allowLoopbackFirstHop = options.allowLoopbackFirstHop === true;
   const allowedContentTypes = options.allowedContentTypes
     ?? /^(text\/|application\/(json|xhtml\+xml|xml|javascript|x-ndjson)\b)/i;
   const resolveHost = options.resolve ?? (async (host: string) => {
@@ -116,7 +122,10 @@ export function createBoundedResourceFetcher(options: HttpFetchOptions = {}) {
   });
 
   return async (raw: string, method: 'GET' | 'HEAD'): Promise<BoundedResource> => {
-    let target = await vetUrl(raw, { allowPrivateNetworks, resolve: resolveHost });
+    let target = await vetUrl(raw, {
+      allowPrivateNetworks: allowPrivateNetworks || allowLoopbackFirstHop,
+      resolve: resolveHost,
+    });
     let redirects = 0;
     for (;;) {
       const response = await fetchImpl(target.url.toString(), {
