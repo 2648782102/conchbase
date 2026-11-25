@@ -252,7 +252,7 @@ boundary or the Agent's grant list.
 | git | `git_commit` | write |
 | git | `git_push` | external |
 | network | `http_fetch`, `web_extract` (opt-in) | external |
-| search | `web_search` (opt-in with `CONCHBASE_SEARCH_URL`) | external |
+| search | `web_search` (opt-in with `CONCHBASE_ENABLE_SEARCH_TOOLS=1` and `CONCHBASE_SEARCH_URL`) | external |
 | documents | `document_read`, `document_info`, `archive_list` (opt-in with `CONCHBASE_ENABLE_DOCUMENT_TOOLS=1`) | read |
 | local-time | calendar/reminder tools (opt-in with `CONCHBASE_ENABLE_LOCAL_TIME_TOOLS=1`) | read/write |
 | local-drafts | mail/message draft tools (opt-in with `CONCHBASE_ENABLE_LOCAL_DRAFTS_TOOLS=1`) | read/write |

@@ -208,6 +208,8 @@ export interface RuntimeConfig {
    */
   enableHttpTools?: boolean;
   /** Bounded document-reading tools, off unless explicitly enabled. */
+  /** Web search tools, off unless explicitly enabled. */
+  enableSearchTools?: boolean;
   enableDocumentTools?: boolean;
   /** Local calendar/reminder tools, off unless explicitly enabled. */
   enableLocalTimeTools?: boolean;
@@ -349,6 +351,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
   const allowToolWrites = env.CONCHBASE_ALLOW_TOOL_WRITES === '1';
   const enableGitTools = env.CONCHBASE_ENABLE_GIT_TOOLS === '1';
   const enableHttpTools = env.CONCHBASE_ENABLE_HTTP_TOOLS === '1';
+  const enableSearchTools = env.CONCHBASE_ENABLE_SEARCH_TOOLS === '1';
   const enableDocumentTools = env.CONCHBASE_ENABLE_DOCUMENT_TOOLS === '1';
   const enableLocalTimeTools = env.CONCHBASE_ENABLE_LOCAL_TIME_TOOLS === '1';
   const enableLocalDraftsTools = env.CONCHBASE_ENABLE_LOCAL_DRAFTS_TOOLS === '1';
@@ -445,6 +448,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
     ...(allowToolWrites ? { allowToolWrites: true } : {}),
     ...(enableGitTools ? { enableGitTools: true } : {}),
     ...(enableHttpTools ? { enableHttpTools: true } : {}),
+    ...(enableSearchTools ? { enableSearchTools: true } : {}),
     ...(enableDocumentTools ? { enableDocumentTools: true } : {}),
     ...(enableLocalTimeTools ? { enableLocalTimeTools: true } : {}),
     ...(enableLocalDraftsTools ? { enableLocalDraftsTools: true } : {}),

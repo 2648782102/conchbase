@@ -50,6 +50,7 @@ export async function createToolRuntime(options: {
   readonly enableHttp?: boolean;
   /** Loopback search backend for the opt-in `web_search` tool. */
   readonly searchUrl?: string;
+  readonly enableSearchTools?: boolean;
   /** Document reading tools, off unless explicitly enabled. */
   readonly enableDocuments?: boolean;
   /** Local calendar/reminder tools, off unless both flag and store are present. */
@@ -98,7 +99,7 @@ export async function createToolRuntime(options: {
     allowPrivateNetworks: options.allowPrivateNetworks === true,
   };
   const http = options.enableHttp ? createBuiltinHttpTools(httpOptions) : null;
-  const search = options.enableHttp && options.searchUrl
+  const search = options.enableHttp && options.enableSearchTools && options.searchUrl
     ? createBuiltinWebSearchTool({
       ...httpOptions,
       searchUrl: options.searchUrl,

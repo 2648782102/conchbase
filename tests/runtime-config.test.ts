@@ -287,3 +287,11 @@ test('developer tools and test commands are opt-in and bounded', () => {
   assert.equal(config.testCommands?.[0]?.id, 'check');
   assert.throws(() => loadRuntimeConfig({ CONCHBASE_TEST_COMMANDS: '{' }), /CONCHBASE_TEST_COMMANDS/);
 });
+
+test('web search has its own operator flag', () => {
+  assert.equal(loadRuntimeConfig({}).enableSearchTools, undefined);
+  assert.equal(loadRuntimeConfig({
+    CONCHBASE_ENABLE_SEARCH_TOOLS: '1',
+    CONCHBASE_SEARCH_URL: 'http://127.0.0.1:4319/search?q={query}',
+  }).enableSearchTools, true);
+});

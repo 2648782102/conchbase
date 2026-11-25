@@ -75,11 +75,27 @@ test('web_search is exposed only with a configured search backend', async () => 
     const withSearch = await createToolRuntime({
       root: directory,
       enableHttp: true,
+      enableSearchTools: true,
       searchUrl: 'http://127.0.0.1:4319/search?q={query}',
     });
     const searchTool = withSearch.tools.list().find((tool) => tool.id === 'web_search');
     assert.equal(searchTool?.sideEffect, 'external');
     await withSearch.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('web_search requires the dedicated search flag', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-tool-runtime-search-flag-'));
+  try {
+    const runtime = await createToolRuntime({
+      root: directory,
+      enableHttp: true,
+      searchUrl: 'http://127.0.0.1:4319/search?q={query}',
+    });
+    assert.equal(runtime.tools.has('web_search'), false);
+    await runtime.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
