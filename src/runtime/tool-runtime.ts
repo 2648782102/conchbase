@@ -15,6 +15,7 @@ import { createDraftTools } from './draft-tools.js';
 import type { DraftStore } from './draft-store.js';
 import { createKnowledgeTools } from './knowledge-tools.js';
 import { createDeveloperTools, type TestCommandPolicy } from './developer-tools.js';
+import { createDeviceTools } from './device-tools.js';
 import type { AgentMemoryStore } from './agent-memory.js';
 import type { OrganizationSnapshot } from './organization-contract.js';
 
@@ -61,6 +62,7 @@ export async function createToolRuntime(options: {
   readonly organizationSnapshot?: () => OrganizationSnapshot;
   readonly enableDeveloperTools?: boolean;
   readonly testCommands?: TestCommandPolicy;
+  readonly enableDeviceTools?: boolean;
   /**
    * Whether outbound HTTP may reach private, loopback, and link-local addresses.
    *
@@ -81,6 +83,7 @@ export async function createToolRuntime(options: {
   const knowledge = options.enableKnowledgeTools && options.memoryStore && options.organizationSnapshot
     ? createKnowledgeTools({ memory: options.memoryStore, organization: options.organizationSnapshot })
     : null;
+  const devices = options.enableDeviceTools ? createDeviceTools({}) : null;
   const developer = options.enableDeveloperTools
     ? createDeveloperTools({
       root: options.root,
@@ -122,6 +125,7 @@ export async function createToolRuntime(options: {
     ...(drafts ? [drafts] : []),
     ...(knowledge ? [knowledge] : []),
     ...(developer ? [developer] : []),
+    ...(devices ? [devices] : []),
     ...(writes ? [writes] : []),
     ...(git ? [git] : []),
     ...(http ? [http] : []),

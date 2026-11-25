@@ -480,6 +480,11 @@ patch and fixed-command tools are operator-gated with
 `CONCHBASE_ENABLE_DEVELOPER_TOOLS=1`, use digest confirmation and an argv
 allowlist, and never expose arbitrary shell execution.
 
+  The local-device family is the ninth integration slice. Its coarse system
+  info, notification, and clipboard tools are operator-gated with
+  `CONCHBASE_ENABLE_DEVICE_TOOLS=1`, use injected adapters, and fail closed
+  without OS consent. Screenshots remain a separate future slice.
+
 The next slice is that live contract check, or one focused hardening item from
 `CURRENT_STATE.md`. Pick a Phase 7 integration only after naming its owner,
 credential boundary, and disable path.

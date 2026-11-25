@@ -19,7 +19,7 @@ function provider(
 }
 
 test('tool catalog lists id family version side effect and grant requirement', () => {
-  assert.equal(TOOL_CATALOG_CONTRACT_VERSION, 6);
+  assert.equal(TOOL_CATALOG_CONTRACT_VERSION, 7);
   assert.deepEqual([...TOOL_CATALOG_PUBLIC_PATHS], ['/v1/tool-catalog']);
   const catalog = createToolCatalog(combineToolProviders([
     provider('workspace_read'),
@@ -32,7 +32,7 @@ test('tool catalog lists id family version side effect and grant requirement', (
     provider('document_info'),
     provider('archive_list'),
   ]));
-  assert.equal(catalog.version, 6);
+  assert.equal(catalog.version, 7);
   assert.equal(catalog.tools.length, 9);
   assert.deepEqual(catalog.tools.find((tool) => tool.id === 'web_search'), {
     id: 'web_search',

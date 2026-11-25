@@ -209,7 +209,7 @@ test('the Agent Chat message schema carries the model that wrote each reply', ()
 
 test('the tool catalog schema advertises the documents family', () => {
   const section = schemaSection('ToolCatalogEntry');
-  assert.match(section, /enum: \[core-local, core-local-write, git, network, search, documents, local-time, local-drafts, personal-knowledge, developer, external-provider\]/);
+  assert.match(section, /enum: \[core-local, core-local-write, git, network, search, documents, local-time, local-drafts, personal-knowledge, developer, device, external-provider\]/);
 });
 
 test('docs/openapi.yaml declares the versioned task, event, and status contract', () => {

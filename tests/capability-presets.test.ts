@@ -154,3 +154,13 @@ test('no capability preset implicitly grants developer tools', () => {
     for (const name of ids) assert.equal(grants.some((grant) => grant.name === name), false, `${preset.id} must not grant ${name}`);
   }
 });
+
+
+test('no capability preset implicitly grants device tools', () => {
+  const ids = ['system_info', 'notify', 'clipboard_read', 'clipboard_write'];
+  const provider = tools(['workspace_read', ...ids]);
+  for (const preset of CAPABILITY_PRESETS) {
+    const grants = grantsForPreset(preset.id, provider, []);
+    for (const name of ids) assert.equal(grants.some((grant) => grant.name === name), false, `${preset.id} must not grant ${name}`);
+  }
+});

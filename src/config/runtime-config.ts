@@ -217,6 +217,8 @@ export interface RuntimeConfig {
   enableKnowledgeTools?: boolean;
   /** Bounded developer workflow tools, off unless explicitly enabled. */
   enableDeveloperTools?: boolean;
+  /** Local device tools, off unless explicitly enabled. */
+  enableDeviceTools?: boolean;
   testCommands?: readonly {
     readonly id: string; readonly command: string; readonly args: readonly string[];
     readonly cwd: string; readonly timeoutMs: number;
@@ -352,6 +354,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
   const enableLocalDraftsTools = env.CONCHBASE_ENABLE_LOCAL_DRAFTS_TOOLS === '1';
   const enableKnowledgeTools = env.CONCHBASE_ENABLE_KNOWLEDGE_TOOLS === '1';
   const enableDeveloperTools = env.CONCHBASE_ENABLE_DEVELOPER_TOOLS === '1';
+  const enableDeviceTools = env.CONCHBASE_ENABLE_DEVICE_TOOLS === '1';
   const testCommands = parseOperatorTestCommands(
     env.CONCHBASE_TEST_COMMANDS,
     path.resolve(env.CONCHBASE_WORKSPACE_ROOT ?? process.cwd()),
@@ -447,6 +450,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
     ...(enableLocalDraftsTools ? { enableLocalDraftsTools: true } : {}),
     ...(enableKnowledgeTools ? { enableKnowledgeTools: true } : {}),
     ...(enableDeveloperTools ? { enableDeveloperTools: true } : {}),
+    ...(enableDeviceTools ? { enableDeviceTools: true } : {}),
     ...(testCommands.length > 0 ? { testCommands } : {}),
     ...(searchUrl ? { searchUrl } : {}),
     ...(allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),

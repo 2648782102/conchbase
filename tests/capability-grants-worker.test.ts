@@ -80,3 +80,12 @@ test('default worker grants never include developer tools', () => {
   const grants = defaultWorkerGrants(withDeveloper, []);
   for (const name of ids) assert.equal(grants.some((grant) => grant.name === name), false);
 });
+
+
+test('default worker grants never include device tools', () => {
+  const readOnly = createBuiltinReadTools({ root: process.cwd() });
+  const ids = ['system_info', 'notify', 'clipboard_read', 'clipboard_write'];
+  const withDevice = { ...readOnly, list: () => Object.freeze([...readOnly.list(), ...ids.map((id) => Object.freeze({ id, version: 1 as const, description: 'x', sideEffect: 'write' as const }))]) };
+  const grants = defaultWorkerGrants(withDevice, []);
+  for (const name of ids) assert.equal(grants.some((grant) => grant.name === name), false);
+});
