@@ -68,6 +68,34 @@ test('absolute paths are not echoed as the target label', () => {
   assert.equal(preview, null, 'an out-of-workspace path must not produce a preview');
 });
 
+test('local calendar and reminder writes produce bounded approval previews', () => {
+  const calendar = buildToolRequestPreview({
+    toolName: 'calendar_create',
+    arguments: { title: 'Standup', startAt: '2030-01-01T09:00:00.000Z', endAt: '2030-01-01T09:15:00.000Z' },
+    existing: null,
+  });
+  assert.ok(calendar);
+  assert.equal(calendar?.targetLabel, 'calendar: Standup');
+  assert.equal(calendar?.effect, 'create');
+  assert.match(calendar?.summary ?? '', /2030-01-01T09:00:00\.000Z/);
+
+  const reminder = buildToolRequestPreview({
+    toolName: 'reminder_snooze',
+    arguments: { id: 'rem_1', dueAt: '2030-01-02T09:00:00.000Z' },
+    existing: null,
+  });
+  assert.ok(reminder);
+  assert.equal(reminder?.targetLabel, 'reminder: rem_1');
+  assert.equal(reminder?.effect, 'modify');
+
+  const secret = buildToolRequestPreview({
+    toolName: 'calendar_create',
+    arguments: { title: 'sk-abcdefghijklmnopqrstuvwxyz', startAt: 'x', endAt: 'y' },
+    existing: null,
+  });
+  assert.equal(JSON.stringify(secret).includes('sk-abcdefghijklmnopqrstuvwxyz'), false);
+});
+
 test('the API attaches a preview to a pending write request and keeps it on read', async () => {
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');

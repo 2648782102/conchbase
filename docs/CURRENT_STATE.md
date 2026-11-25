@@ -39,12 +39,14 @@ Updated: 2026-11-25
 - Recurring tasks via `/v1/schedules`; overlapping and missed runs are skipped,
   a schedule with a missing Agent disables itself; secret-like schedule fields
   are refused.
-- Attachments: images become content parts; text documents are inlined and
-  labelled as data; PDF and other binary formats are refused.
+- Attachments: images become content parts; text documents are inlined as
+  data; PDF and other binary formats are refused.
 - Tools cover read/search/write, Git, opt-in HTTP/web search, bounded local
   search, and opt-in document/ZIP inspection; see `ARCHITECTURE.md#tools`.
   `GET /v1/tool-catalog` publishes the additive tool surface without
   credentials or arguments. PDF text extraction remains unsupported.
+- Local calendar/reminder tools persist in the Runtime database, require an
+  operator flag and Agent grants, and never contact external accounts.
 - Runtime notices are authored `runtime`, not `assistant`, and are excluded from
   model context: they are the Runtime speaking and must not be replayed as one
   of the Agent's own turns. Only user turns and non-empty assistant turns reach
@@ -115,4 +117,3 @@ Updated: 2026-11-25
 
 Change this file only when a capability becomes usable, is removed, or its
 limitation changes materially. Do not turn it into a changelog. Use release
-notes for historical detail.

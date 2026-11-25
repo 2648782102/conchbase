@@ -28,6 +28,49 @@ export interface ToolRequestPreview {
 
 /** Tools that change a file, and so can produce a preview. */
 const WRITE_TOOLS = new Set(['workspace_write']);
+const LOCAL_TIME_TOOLS = new Set([
+  'calendar_create', 'calendar_update', 'calendar_delete',
+  'reminder_create', 'reminder_snooze', 'reminder_complete',
+]);
+
+function localTimePreview(input: {
+  readonly toolName: string;
+  readonly arguments: Readonly<Record<string, unknown>>;
+}): ToolRequestPreview | null {
+  if (!LOCAL_TIME_TOOLS.has(input.toolName)) return null;
+  const id = typeof input.arguments.id === 'string' ? input.arguments.id.slice(0, 80) : '';
+  const title = typeof input.arguments.title === 'string' ? input.arguments.title.slice(0, 80) : '';
+  const kind = input.toolName.startsWith('calendar') ? 'calendar' : 'reminder';
+  const target = title || id || input.toolName;
+  const targetLabel = `${kind}: ${target}`.slice(0, PREVIEW_LIMITS.target);
+  const body = ['startAt', 'endAt', 'dueAt', 'reason', 'confirm']
+    .map((key) => {
+      const value = input.arguments[key];
+      return typeof value === 'string' ? `${key}=${value}` : '';
+    })
+    .filter((entry) => entry.length > 0)
+    .join(' ')
+    .slice(0, PREVIEW_LIMITS.summary);
+  if (containsSecretLike(targetLabel) || containsSecretLike(body)) {
+    return Object.freeze({
+      targetLabel: `${kind}: (withheld)`.slice(0, PREVIEW_LIMITS.target),
+      effect: input.toolName.endsWith('create') ? 'create' : 'modify',
+      reversible: !input.toolName.endsWith('delete'),
+      summary: `${input.toolName}: content withheld`,
+      riskNote: 'content looks secret-like and is not shown',
+    });
+  }
+  const riskNote = input.toolName.endsWith('delete')
+    ? 'deletes a local record and cannot be undone'.slice(0, PREVIEW_LIMITS.riskNote)
+    : '';
+  return Object.freeze({
+    targetLabel,
+    effect: input.toolName.endsWith('create') ? 'create' : 'modify',
+    reversible: !input.toolName.endsWith('delete'),
+    summary: `${input.toolName}: ${body}`.slice(0, PREVIEW_LIMITS.summary),
+    ...(riskNote.length > 0 ? { riskNote } : {}),
+  });
+}
 
 function safeRelative(value: unknown): string | null {
   if (typeof value !== 'string' || value.length === 0 || value.length > PREVIEW_LIMITS.target) return null;
@@ -59,6 +102,8 @@ export function buildToolRequestPreview(input: {
   readonly arguments: Readonly<Record<string, unknown>>;
   readonly existing: string | null;
 }): ToolRequestPreview | null {
+  const localTime = localTimePreview(input);
+  if (localTime) return localTime;
   if (!WRITE_TOOLS.has(input.toolName)) return null;
   const target = safeRelative(input.arguments.path);
   if (target === null) return null;

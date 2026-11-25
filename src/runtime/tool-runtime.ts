@@ -9,6 +9,8 @@ import { createBuiltinHttpTools } from './http-tools.js';
 import { createBuiltinWebSearchTool } from './web-search.js';
 import { createLocalSearchTools } from './local-search.js';
 import { createDocumentTools } from './document-tools.js';
+import { createLocalTimeTools } from './local-time-tools.js';
+import type { LocalTimeStore } from './local-time-store.js';
 
 export interface ToolRuntime {
   readonly tools: ToolProvider;
@@ -43,6 +45,9 @@ export async function createToolRuntime(options: {
   readonly searchUrl?: string;
   /** Document reading tools, off unless explicitly enabled. */
   readonly enableDocuments?: boolean;
+  /** Local calendar/reminder tools, off unless both flag and store are present. */
+  readonly enableLocalTimeTools?: boolean;
+  readonly localTimeStore?: LocalTimeStore;
   /**
    * Whether outbound HTTP may reach private, loopback, and link-local addresses.
    *
@@ -54,6 +59,9 @@ export async function createToolRuntime(options: {
   const builtins = createBuiltinReadTools({ root: options.root });
   const localSearch = createLocalSearchTools({ root: options.root });
   const documents = options.enableDocuments ? createDocumentTools({ root: options.root }) : null;
+  const localTime = options.enableLocalTimeTools && options.localTimeStore
+    ? createLocalTimeTools({ store: options.localTimeStore })
+    : null;
   const writes = options.allowWrites ? createBuiltinWriteTools({ root: options.root }) : null;
   // Git is a read-only provider layered on the filesystem tools. It is opt-in
   // because it executes a subprocess, unlike every other built-in tool.
@@ -85,6 +93,7 @@ export async function createToolRuntime(options: {
     builtins,
     localSearch,
     ...(documents ? [documents] : []),
+    ...(localTime ? [localTime] : []),
     ...(writes ? [writes] : []),
     ...(git ? [git] : []),
     ...(http ? [http] : []),

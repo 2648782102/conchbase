@@ -250,11 +250,11 @@ function approvalUrlTarget(raw: string): string {
 }
 
 export function createTaskService(
-  filename: string,
+  filename: string | TaskStore,
   config: TaskServiceConfig,
   loopOptions?: AgentLoopOptions,
 ): TaskService {
-  const store = new SqliteTaskStore(filename);
+  const store = typeof filename === 'string' ? new SqliteTaskStore(filename) : filename;
   const catalog = new MagpieModelCatalog({
     baseUrl: config.magpieBaseUrl,
     ...(config.magpieAppKey ? { appKey: config.magpieAppKey } : {}),

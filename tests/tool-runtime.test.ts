@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createToolRuntime } from '../src/runtime/tool-runtime.js';
 import { combineToolProviders, ToolRejectedError } from '../src/runtime/tool-provider.js';
+import { SqliteLocalTimeStore, migrateLocalTimeSchema } from '../src/runtime/local-time-store.js';
 
 /**
  * Every provider merges through `combineToolProviders`, so that is the one
@@ -122,6 +124,28 @@ test('document tools require an explicit operator flag', async () => {
     assert.equal(enabledIds.includes('document_info'), true);
     assert.equal(enabledIds.includes('archive_list'), true);
     await withDocuments.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('local time tools require both an operator flag and a store', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-tool-runtime-time-'));
+  try {
+    const database = new DatabaseSync(path.join(directory, 'runtime.sqlite'));
+    migrateLocalTimeSchema(database);
+    const store = new SqliteLocalTimeStore(database);
+    const withoutFlag = await createToolRuntime({ root: directory, localTimeStore: store });
+    assert.equal(withoutFlag.tools.has('calendar_list'), false);
+    await withoutFlag.close();
+
+    const withFlag = await createToolRuntime({
+      root: directory, enableLocalTimeTools: true, localTimeStore: store,
+    });
+    assert.equal(withFlag.tools.has('calendar_list'), true);
+    assert.equal(withFlag.tools.has('reminder_complete'), true);
+    await withFlag.close();
+    database.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

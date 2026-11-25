@@ -66,7 +66,7 @@ const SUITES = Object.freeze({
     'agent-chat-concurrent.test.ts', 'agent-chat-runtime-notice.test.ts',
   ],
   capabilities: [
-    'capability-grants-worker.test.ts', 'mcp-provider.test.ts', 'skill-provider.test.ts', 'tool-runtime.test.ts', 'http-tools.test.ts', 'web-extract.test.ts', 'document-tools.test.ts', 'web-search.test.ts', 'local-search.test.ts', 'workspace-file-ops.test.ts', 'git-push.test.ts', 'tool-execution.test.ts', 'tool-parameter.test.ts', 'git-tools.test.ts', 'plugin-loader.test.ts', 'plugin-loader-directory.test.ts', 'subprocess-plugin.test.ts', 'isolated-execution.test.ts',
+    'capability-grants-worker.test.ts', 'mcp-provider.test.ts', 'skill-provider.test.ts', 'tool-runtime.test.ts', 'http-tools.test.ts', 'web-extract.test.ts', 'document-tools.test.ts', 'web-search.test.ts', 'local-search.test.ts', 'local-time-store.test.ts', 'local-time-tools.test.ts', 'workspace-file-ops.test.ts', 'git-push.test.ts', 'tool-execution.test.ts', 'tool-parameter.test.ts', 'git-tools.test.ts', 'plugin-loader.test.ts', 'plugin-loader-directory.test.ts', 'subprocess-plugin.test.ts', 'isolated-execution.test.ts',
     'controlled-execution.test.ts',
     'agent-capability-grants.test.ts',
     'git-commit.test.ts',
@@ -87,7 +87,7 @@ const SUITES = Object.freeze({
     'task-store-migrations.test.ts',
   ],
   meta: [
-    'repository-guardrails.test.ts', 'runtime-config.test.ts', 'tool-result.test.ts', 'global-work-scheduler.test.ts',
+    'repository-guardrails.test.ts', 'runtime-config.test.ts', 'task-store-migrations.test.ts', 'tool-result.test.ts', 'global-work-scheduler.test.ts',
     'event-log.test.ts', 'ag-ui-events.test.ts', 'otel-genai.test.ts',
     'agent-name.test.ts', 'cli.test.ts', 'cli-serve.test.ts',
     'cli-status.test.ts', 'runtime-process.test.ts', 'diagnostics.test.ts',

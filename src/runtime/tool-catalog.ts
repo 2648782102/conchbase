@@ -4,7 +4,7 @@ import {
   type ToolSideEffect,
 } from './tool-provider.js';
 
-export const TOOL_CATALOG_CONTRACT_VERSION = 2;
+export const TOOL_CATALOG_CONTRACT_VERSION = 3;
 export const TOOL_CATALOG_PUBLIC_PATHS = Object.freeze(['/v1/tool-catalog'] as const);
 
 export type ToolFamily =
@@ -14,6 +14,7 @@ export type ToolFamily =
   | 'network'
   | 'search'
   | 'documents'
+  | 'local-time'
   | 'external-provider';
 
 export interface ToolCatalogEntry {
@@ -53,6 +54,14 @@ const FAMILIES: Readonly<Record<string, ToolFamily>> = Object.freeze({
   document_read: 'documents',
   document_info: 'documents',
   archive_list: 'documents',
+  calendar_list: 'local-time',
+  calendar_create: 'local-time',
+  calendar_update: 'local-time',
+  calendar_delete: 'local-time',
+  reminder_list: 'local-time',
+  reminder_create: 'local-time',
+  reminder_snooze: 'local-time',
+  reminder_complete: 'local-time',
 });
 
 function familyFor(id: string): ToolFamily {

@@ -9,6 +9,7 @@ import { IsolatedExecutionService } from './runtime/isolated-execution.js';
 import { PrimaryConversationService } from './runtime/primary-conversation.js';
 import { MagpieModelCatalog } from './runtime/model-catalog.js';
 import { createTaskService } from './runtime/task-service.js';
+import { SqliteTaskStore } from './runtime/task-store.js';
 import {
   createOpenAiCompatibleBossConversationParser,
   createOpenAiCompatibleOrganizationIntentParser,
@@ -206,6 +207,7 @@ async function main(argv: readonly string[]): Promise<void> {
     mkdirSync(path.dirname(config.databasePath), { recursive: true });
     // Tools cannot read a root that does not exist yet.
     mkdirSync(config.workspaceRoot, { recursive: true });
+    const sharedStore = new SqliteTaskStore(config.databasePath);
     const toolRuntime = await createToolRuntime({
       root: config.workspaceRoot,
       ...(config.mcpConfigPath ? { mcpConfigPath: config.mcpConfigPath } : {}),
@@ -216,9 +218,10 @@ async function main(argv: readonly string[]): Promise<void> {
       ...(config.enableHttpTools ? { enableHttp: true } : {}),
       ...(config.searchUrl ? { searchUrl: config.searchUrl } : {}),
       ...(config.enableDocumentTools ? { enableDocuments: true } : {}),
+      ...(config.enableLocalTimeTools ? { enableLocalTimeTools: true, localTimeStore: sharedStore.localTime } : {}),
       ...(config.allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
     });
-    const service = createTaskService(config.databasePath, {
+    const service = createTaskService(sharedStore, {
       magpieBaseUrl: config.magpieBaseUrl,
       ...(config.magpieAppKey ? { magpieAppKey: config.magpieAppKey } : {}),
       ...(config.providerEndpoints ? { providers: config.providerEndpoints } : {}),
@@ -404,6 +407,7 @@ async function main(argv: readonly string[]): Promise<void> {
 
   mkdirSync(path.dirname(config.databasePath), { recursive: true });
   mkdirSync(config.workspaceRoot, { recursive: true });
+  const sharedStore = new SqliteTaskStore(config.databasePath);
   const toolRuntime = await createToolRuntime({
     root: config.workspaceRoot,
     ...(config.mcpConfigPath ? { mcpConfigPath: config.mcpConfigPath } : {}),
@@ -414,9 +418,10 @@ async function main(argv: readonly string[]): Promise<void> {
       ...(config.enableHttpTools ? { enableHttp: true } : {}),
       ...(config.searchUrl ? { searchUrl: config.searchUrl } : {}),
       ...(config.enableDocumentTools ? { enableDocuments: true } : {}),
+      ...(config.enableLocalTimeTools ? { enableLocalTimeTools: true, localTimeStore: sharedStore.localTime } : {}),
       ...(config.allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
   });
-  const service = createTaskService(config.databasePath, {
+  const service = createTaskService(sharedStore, {
     magpieBaseUrl: config.magpieBaseUrl,
     ...(config.magpieAppKey ? { magpieAppKey: config.magpieAppKey } : {}),
     ...(config.providerEndpoints ? { providers: config.providerEndpoints } : {}),

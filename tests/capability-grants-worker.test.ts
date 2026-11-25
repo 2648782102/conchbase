@@ -34,3 +34,22 @@ test('default worker grants never include document tools', () => {
     assert.equal(grants.some((grant) => grant.name === name), false);
   }
 });
+
+test('default worker grants never include local time tools', () => {
+  const readOnly = createBuiltinReadTools({ root: process.cwd() });
+  const ids = [
+    'calendar_list', 'calendar_create', 'calendar_update', 'calendar_delete',
+    'reminder_list', 'reminder_create', 'reminder_snooze', 'reminder_complete',
+  ];
+  const withTime = {
+    ...readOnly,
+    list: () => Object.freeze([
+      ...readOnly.list(),
+      ...ids.map((id) => Object.freeze({ id, version: 1 as const, description: 'x', sideEffect: 'write' as const })),
+    ]),
+  };
+  const grants = defaultWorkerGrants(withTime, []);
+  for (const name of ids) {
+    assert.equal(grants.some((grant) => grant.name === name), false);
+  }
+});

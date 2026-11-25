@@ -52,6 +52,7 @@ import type {
 } from './task-store-rows.js';
 import { SqliteAgentMemoryStore, type AgentMemoryStore } from './agent-memory.js';
 import { SqliteScheduleStore, type ScheduleStore } from './schedule.js';
+import { migrateLocalTimeSchema, SqliteLocalTimeStore, type LocalTimeStore } from './local-time-store.js';
 
 export interface TaskSnapshot {
   readonly id: string;
@@ -177,6 +178,7 @@ export interface TaskStore {
   readonly agentChat: AgentChatStore;
   readonly memory: AgentMemoryStore;
   readonly schedules: ScheduleStore;
+  readonly localTime: LocalTimeStore;
   saveLoopState(taskId: string, state: string | null): void;
   getLoopState(taskId: string): string | null;
   /**
@@ -370,6 +372,7 @@ export class SqliteTaskStore implements TaskStore {
   readonly agentChat: AgentChatStore;
   readonly memory: AgentMemoryStore;
   readonly schedules: ScheduleStore;
+  readonly localTime: LocalTimeStore;
   private readonly database: DatabaseSync;
   private readonly clock: () => string;
   private isOrganizationBootstrapTransaction = false;
@@ -383,6 +386,7 @@ export class SqliteTaskStore implements TaskStore {
     this.agentChat = new SqliteAgentChatStore(this.database);
     this.memory = new SqliteAgentMemoryStore(this.database);
     this.schedules = new SqliteScheduleStore(this.database);
+    this.localTime = new SqliteLocalTimeStore(this.database);
     try {
       this.database.exec('PRAGMA busy_timeout = 0;');
       this.database.exec('PRAGMA foreign_keys = ON;');
@@ -472,6 +476,7 @@ export class SqliteTaskStore implements TaskStore {
       migrateOrganizationSchema(this.database);
       migrateAgentChatSchema(this.database);
       this.memory.initialize();
+      migrateLocalTimeSchema(this.database);
       this.database.exec(`
         CREATE TABLE IF NOT EXISTS agent_loop_state (
           task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,

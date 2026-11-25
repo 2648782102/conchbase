@@ -110,3 +110,17 @@ test('no capability preset implicitly grants document tools', () => {
     }
   }
 });
+
+test('no capability preset implicitly grants local time tools', () => {
+  const ids = [
+    'calendar_list', 'calendar_create', 'calendar_update', 'calendar_delete',
+    'reminder_list', 'reminder_create', 'reminder_snooze', 'reminder_complete',
+  ];
+  const provider = tools(['workspace_read', ...ids]);
+  for (const preset of CAPABILITY_PRESETS) {
+    const grants = grantsForPreset(preset.id, provider, []);
+    for (const name of ids) {
+      assert.equal(grants.some((grant) => grant.name === name), false, `${preset.id} must not grant ${name}`);
+    }
+  }
+});
