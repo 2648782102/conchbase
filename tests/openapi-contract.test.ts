@@ -207,6 +207,11 @@ test('the Agent Chat message schema carries the model that wrote each reply', ()
   assert.match(readOpenApi(), new RegExp(`AgentChatVersion:\\n {6}type: string\\n {6}const: '${AGENT_CHAT_CONTRACT_VERSION.replaceAll('.', '\\.')}'`));
 });
 
+test('the tool catalog schema advertises the documents family', () => {
+  const section = schemaSection('ToolCatalogEntry');
+  assert.match(section, /enum: \[core-local, core-local-write, git, network, search, documents, external-provider\]/);
+});
+
 test('docs/openapi.yaml declares the versioned task, event, and status contract', () => {
   const spec = readOpenApi();
 

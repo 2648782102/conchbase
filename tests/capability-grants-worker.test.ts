@@ -17,3 +17,20 @@ test('dynamically hired workers inherit web extraction only when the runtime reg
   const grants = defaultWorkerGrants(withWeb, []);
   assert.equal(grants.some((grant) => grant.name === 'web_extract'), true);
 });
+
+test('default worker grants never include document tools', () => {
+  const readOnly = createBuiltinReadTools({ root: process.cwd() });
+  const withDocuments = {
+    ...readOnly,
+    list: () => Object.freeze([
+      ...readOnly.list(),
+      ...['document_read', 'document_info', 'archive_list'].map((id) => Object.freeze({
+        id, version: 1 as const, description: 'x', sideEffect: 'read' as const,
+      })),
+    ]),
+  };
+  const grants = defaultWorkerGrants(withDocuments, []);
+  for (const name of ['document_read', 'document_info', 'archive_list']) {
+    assert.equal(grants.some((grant) => grant.name === name), false);
+  }
+});

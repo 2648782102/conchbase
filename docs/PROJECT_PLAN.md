@@ -328,6 +328,15 @@ coding model does not redo finished work.
   and trackers stay blocked until each has an owner, credential boundary,
   rate limit, recovery path, audit evidence, and disable path.
 
+  The document family is the fourth integration slice. `document_read`,
+  `document_info`, and `archive_list` are operator-gated with
+  `CONCHBASE_ENABLE_DOCUMENT_TOOLS=1`, never auto-granted to presets or default
+  workers, and bounded to workspace text and structural ZIP/Office inspection.
+  Owner: Runtime tool layer. No credential is required; existing approval and
+  side-effect ledgers provide audit evidence for reads; disabling the flag
+  removes the whole family. PDF text extraction stays gated on an approved
+  parser dependency or checked local binary.
+
 ## Current next task
 
 ### T1 — Prove the `openai-compatible` adapter against a real endpoint — done

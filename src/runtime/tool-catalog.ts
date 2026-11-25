@@ -4,7 +4,7 @@ import {
   type ToolSideEffect,
 } from './tool-provider.js';
 
-export const TOOL_CATALOG_CONTRACT_VERSION = 1;
+export const TOOL_CATALOG_CONTRACT_VERSION = 2;
 export const TOOL_CATALOG_PUBLIC_PATHS = Object.freeze(['/v1/tool-catalog'] as const);
 
 export type ToolFamily =
@@ -13,6 +13,7 @@ export type ToolFamily =
   | 'git'
   | 'network'
   | 'search'
+  | 'documents'
   | 'external-provider';
 
 export interface ToolCatalogEntry {
@@ -49,6 +50,9 @@ const FAMILIES: Readonly<Record<string, ToolFamily>> = Object.freeze({
   http_fetch: 'network',
   web_extract: 'network',
   web_search: 'search',
+  document_read: 'documents',
+  document_info: 'documents',
+  archive_list: 'documents',
 });
 
 function familyFor(id: string): ToolFamily {

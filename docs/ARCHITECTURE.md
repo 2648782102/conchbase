@@ -253,6 +253,7 @@ boundary or the Agent's grant list.
 | git | `git_push` | external |
 | network | `http_fetch`, `web_extract` (opt-in) | external |
 | search | `web_search` (opt-in with `CONCHBASE_SEARCH_URL`) | external |
+| documents | `document_read`, `document_info`, `archive_list` (opt-in with `CONCHBASE_ENABLE_DOCUMENT_TOOLS=1`) | read |
 
 The additive `GET /v1/tool-catalog` publishes id, family, version, side effect,
 and grant requirement without exposing credentials, arguments, or prompts. It
@@ -269,6 +270,14 @@ untrusted data, and carry stable source ids in evidence.
 matches, context, regex work, and time, and check both lexical and real paths
 against the workspace root. The older `text_search` stays unchanged for pinned
 Agent revisions.
+
+Document tools are off unless `CONCHBASE_ENABLE_DOCUMENT_TOOLS=1`. They read
+bounded UTF-8 text, identify PDF/binary files without extracting them, and
+inspect ZIP-based Office documents through a structural central-directory
+parser with no new dependency. Unsafe member paths, symlink members, encrypted
+members, oversized members, and compression bombs fail closed. PDF text
+extraction stays unavailable until an approved parser dependency or checked
+local binary exists.
 
 Two of the write tools have guards that are not about policy:
 

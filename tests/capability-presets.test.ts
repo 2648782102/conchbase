@@ -95,3 +95,18 @@ test('no capability preset implicitly grants the new search tools', () => {
     }
   }
 });
+
+test('no capability preset implicitly grants document tools', () => {
+  const provider = tools([
+    'workspace_read',
+    'document_read',
+    'document_info',
+    'archive_list',
+  ]);
+  for (const preset of CAPABILITY_PRESETS) {
+    const grants = grantsForPreset(preset.id, provider, []);
+    for (const name of ['document_read', 'document_info', 'archive_list']) {
+      assert.equal(grants.some((grant) => grant.name === name), false, `${preset.id} must not grant ${name}`);
+    }
+  }
+});

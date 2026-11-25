@@ -215,6 +215,7 @@ async function main(argv: readonly string[]): Promise<void> {
   ...(config.enableGitTools ? { enableGit: true } : {}),
       ...(config.enableHttpTools ? { enableHttp: true } : {}),
       ...(config.searchUrl ? { searchUrl: config.searchUrl } : {}),
+      ...(config.enableDocumentTools ? { enableDocuments: true } : {}),
       ...(config.allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
     });
     const service = createTaskService(config.databasePath, {
@@ -412,6 +413,7 @@ async function main(argv: readonly string[]): Promise<void> {
   ...(config.enableGitTools ? { enableGit: true } : {}),
       ...(config.enableHttpTools ? { enableHttp: true } : {}),
       ...(config.searchUrl ? { searchUrl: config.searchUrl } : {}),
+      ...(config.enableDocumentTools ? { enableDocuments: true } : {}),
       ...(config.allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
   });
   const service = createTaskService(config.databasePath, {

@@ -106,6 +106,27 @@ test('CLI tool assembly forwards the configured search backend', async () => {
   }
 });
 
+test('document tools require an explicit operator flag', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-tool-runtime-documents-'));
+  try {
+    const withoutDocuments = await createToolRuntime({ root: directory });
+    const ids = withoutDocuments.tools.list().map((tool) => tool.id);
+    assert.equal(ids.includes('document_read'), false);
+    assert.equal(ids.includes('document_info'), false);
+    assert.equal(ids.includes('archive_list'), false);
+    await withoutDocuments.close();
+
+    const withDocuments = await createToolRuntime({ root: directory, enableDocuments: true });
+    const enabledIds = withDocuments.tools.list().map((tool) => tool.id);
+    assert.equal(enabledIds.includes('document_read'), true);
+    assert.equal(enabledIds.includes('document_info'), true);
+    assert.equal(enabledIds.includes('archive_list'), true);
+    await withDocuments.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('skills are empty when no directory is configured', async () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-tool-runtime-skills-'));
   try {

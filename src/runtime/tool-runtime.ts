@@ -8,6 +8,7 @@ import { loadPluginDirectory } from './plugin-loader.js';
 import { createBuiltinHttpTools } from './http-tools.js';
 import { createBuiltinWebSearchTool } from './web-search.js';
 import { createLocalSearchTools } from './local-search.js';
+import { createDocumentTools } from './document-tools.js';
 
 export interface ToolRuntime {
   readonly tools: ToolProvider;
@@ -40,6 +41,8 @@ export async function createToolRuntime(options: {
   readonly enableHttp?: boolean;
   /** Loopback search backend for the opt-in `web_search` tool. */
   readonly searchUrl?: string;
+  /** Document reading tools, off unless explicitly enabled. */
+  readonly enableDocuments?: boolean;
   /**
    * Whether outbound HTTP may reach private, loopback, and link-local addresses.
    *
@@ -50,6 +53,7 @@ export async function createToolRuntime(options: {
 }): Promise<ToolRuntime> {
   const builtins = createBuiltinReadTools({ root: options.root });
   const localSearch = createLocalSearchTools({ root: options.root });
+  const documents = options.enableDocuments ? createDocumentTools({ root: options.root }) : null;
   const writes = options.allowWrites ? createBuiltinWriteTools({ root: options.root }) : null;
   // Git is a read-only provider layered on the filesystem tools. It is opt-in
   // because it executes a subprocess, unlike every other built-in tool.
@@ -80,6 +84,7 @@ export async function createToolRuntime(options: {
   const providers = [
     builtins,
     localSearch,
+    ...(documents ? [documents] : []),
     ...(writes ? [writes] : []),
     ...(git ? [git] : []),
     ...(http ? [http] : []),

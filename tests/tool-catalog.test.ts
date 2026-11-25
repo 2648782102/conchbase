@@ -19,7 +19,7 @@ function provider(
 }
 
 test('tool catalog lists id family version side effect and grant requirement', () => {
-  assert.equal(TOOL_CATALOG_CONTRACT_VERSION, 1);
+  assert.equal(TOOL_CATALOG_CONTRACT_VERSION, 2);
   assert.deepEqual([...TOOL_CATALOG_PUBLIC_PATHS], ['/v1/tool-catalog']);
   const catalog = createToolCatalog(combineToolProviders([
     provider('workspace_read'),
@@ -28,9 +28,12 @@ test('tool catalog lists id family version side effect and grant requirement', (
     provider('search_workspace'),
     provider('git_status'),
     provider('mcp_notes_post', 'external'),
+    provider('document_read'),
+    provider('document_info'),
+    provider('archive_list'),
   ]));
-  assert.equal(catalog.version, 1);
-  assert.equal(catalog.tools.length, 6);
+  assert.equal(catalog.version, 2);
+  assert.equal(catalog.tools.length, 9);
   assert.deepEqual(catalog.tools.find((tool) => tool.id === 'web_search'), {
     id: 'web_search',
     family: 'search',
@@ -42,6 +45,8 @@ test('tool catalog lists id family version side effect and grant requirement', (
   assert.equal(catalog.tools.find((tool) => tool.id === 'workspace_write')?.family, 'core-local-write');
   assert.equal(catalog.tools.find((tool) => tool.id === 'git_status')?.family, 'git');
   assert.equal(catalog.tools.find((tool) => tool.id === 'mcp_notes_post')?.family, 'external-provider');
+  assert.equal(catalog.tools.find((tool) => tool.id === 'document_read')?.family, 'documents');
+  assert.equal(catalog.tools.find((tool) => tool.id === 'archive_list')?.family, 'documents');
 });
 
 test('tool catalog rejects duplicate ids and invalid side effects', () => {
