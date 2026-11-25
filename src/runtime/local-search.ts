@@ -1,4 +1,5 @@
-import { closeSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import fsConstants from 'node:constants';
+import { closeSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { contentDigest } from './digest.js';
 import { containsSecretLike } from './secret-filter.js';
@@ -189,7 +190,7 @@ function readTextFile(absolute: string): { text: string; truncated: boolean } | 
       return { text: '', truncated: true };
     }
     if (realpathSync(absolute) !== absolute) return undefined;
-    descriptor = openSync(absolute, 'r', 0o100);
+    descriptor = openSync(absolute, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const buffer = Buffer.alloc(MAX_FILE_BYTES);
     const bytesRead = readSync(descriptor, buffer, 0, MAX_FILE_BYTES, 0);
     const slice = buffer.subarray(0, bytesRead);

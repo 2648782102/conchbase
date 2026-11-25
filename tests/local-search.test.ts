@@ -103,6 +103,21 @@ test('find_files returns bounded metadata and refuses path escapes', async () =>
   }
 });
 
+test('local search does not read a symlink file that points outside the workspace', async () => {
+  const outside = mkdtempSync(path.join(tmpdir(), 'conchbase-local-search-file-outside-'));
+  const root = workspace();
+  try {
+    writeFileSync(path.join(outside, 'secret.txt'), 'needle outside-secret');
+    symlinkSync(path.join(outside, 'secret.txt'), path.join(root, 'linked.txt'));
+    const result = await createLocalSearchTools({ root }).invoke('search_workspace', { pattern: 'needle' });
+    assert.equal(String(result.summary).includes('outside-secret'), false);
+    assert.equal(result.evidence?.facts.matchCount, 2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
 test('local search refuses oversized or hostile regex work', async () => {
   const root = workspace();
   try {
