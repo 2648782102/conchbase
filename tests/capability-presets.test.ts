@@ -144,3 +144,13 @@ test('no capability preset implicitly grants knowledge tools', () => {
     for (const name of ids) assert.equal(grants.some((grant) => grant.name === name), false, `${preset.id} must not grant ${name}`);
   }
 });
+
+
+test('no capability preset implicitly grants developer tools', () => {
+  const ids = ['diff_apply', 'test_run', 'repo_search'];
+  const provider = tools(['workspace_read', ...ids]);
+  for (const preset of CAPABILITY_PRESETS) {
+    const grants = grantsForPreset(preset.id, provider, []);
+    for (const name of ids) assert.equal(grants.some((grant) => grant.name === name), false, `${preset.id} must not grant ${name}`);
+  }
+});

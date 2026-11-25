@@ -182,3 +182,11 @@ test('knowledge write previews name the target without dumping private data', ()
   const exported = buildToolRequestPreview({ toolName: 'project_export', arguments: { projectId: 'p1' }, existing: null });
   assert.equal(exported?.targetLabel, 'project_export: p1');
 });
+
+
+test('diff apply preview never dumps the patch body', () => {
+  const preview = buildToolRequestPreview({ toolName: 'diff_apply', arguments: { patch: 'secret patch body' }, existing: null });
+  assert.ok(preview);
+  assert.equal(JSON.stringify(preview).includes('secret patch body'), false);
+  assert.match(preview?.riskNote ?? '', /dry-run|preview/i);
+});

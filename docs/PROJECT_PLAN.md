@@ -475,6 +475,11 @@ when unconfigured (`tests/provider-routing.test.ts`). What remains is a live
 run against an actual endpoint; the adapter has only been exercised against a
 local fixture gateway.
 
+The developer-workflow family is the eighth integration slice. Its bounded
+patch and fixed-command tools are operator-gated with
+`CONCHBASE_ENABLE_DEVELOPER_TOOLS=1`, use digest confirmation and an argv
+allowlist, and never expose arbitrary shell execution.
+
 The next slice is that live contract check, or one focused hardening item from
 `CURRENT_STATE.md`. Pick a Phase 7 integration only after naming its owner,
 credential boundary, and disable path.

@@ -225,6 +225,7 @@ async function main(argv: readonly string[]): Promise<void> {
         memoryStore: sharedStore.memory,
         organizationSnapshot: () => sharedStore.organization.get(),
       } : {}),
+      ...(config.enableDeveloperTools ? { enableDeveloperTools: true, testCommands: config.testCommands } : {}),
       ...(config.allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
     });
     const service = createTaskService(sharedStore, {
@@ -431,6 +432,7 @@ async function main(argv: readonly string[]): Promise<void> {
         memoryStore: sharedStore.memory,
         organizationSnapshot: () => sharedStore.organization.get(),
       } : {}),
+      ...(config.enableDeveloperTools ? { enableDeveloperTools: true, testCommands: config.testCommands } : {}),
       ...(config.allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
   });
   const service = createTaskService(sharedStore, {

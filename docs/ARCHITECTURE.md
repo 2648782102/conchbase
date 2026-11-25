@@ -257,6 +257,7 @@ boundary or the Agent's grant list.
 | local-time | calendar/reminder tools (opt-in with `CONCHBASE_ENABLE_LOCAL_TIME_TOOLS=1`) | read/write |
 | local-drafts | mail/message draft tools (opt-in with `CONCHBASE_ENABLE_LOCAL_DRAFTS_TOOLS=1`) | read/write |
 | personal-knowledge | memory/project tools (opt-in with `CONCHBASE_ENABLE_KNOWLEDGE_TOOLS=1`) | read/write |
+| developer | `diff_apply`, `test_run`, `repo_search` (opt-in with `CONCHBASE_ENABLE_DEVELOPER_TOOLS=1`) | write/read |
 
 The additive `GET /v1/tool-catalog` publishes id, family, version, side effect,
 and grant requirement without exposing credentials, arguments, or prompts. It

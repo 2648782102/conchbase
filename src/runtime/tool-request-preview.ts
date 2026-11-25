@@ -6,7 +6,12 @@
  * in a client: the target is workspace-relative, the diff is bounded, and
  * secret-like content is withheld rather than shown.
  */
+import { contentDigest } from './digest.js';
 import { containsSecretLike } from './secret-filter.js';
+
+function contentPreviewDigest(value: string): string {
+  return contentDigest(value).slice(0, 24);
+}
 
 export const PREVIEW_LIMITS = Object.freeze({
   target: 200,
@@ -33,6 +38,7 @@ const LOCAL_TIME_TOOLS = new Set([
   'reminder_create', 'reminder_snooze', 'reminder_complete',
 ]);
 const KNOWLEDGE_TOOLS = new Set(['memory_retract', 'project_export']);
+const DEVELOPER_TOOLS = new Set(['diff_apply']);
 function knowledgePreview(input: { readonly toolName: string; readonly arguments: Readonly<Record<string, unknown>> }): ToolRequestPreview | null {
   if (!KNOWLEDGE_TOOLS.has(input.toolName)) return null;
   const value = typeof input.arguments.id === 'string' ? input.arguments.id : input.arguments.projectId;
@@ -163,6 +169,16 @@ export function buildToolRequestPreview(input: {
   if (draft) return draft;
   const knowledge = knowledgePreview(input);
   if (knowledge) return knowledge;
+  if (DEVELOPER_TOOLS.has(input.toolName)) {
+    const patch = typeof input.arguments.patch === 'string' ? input.arguments.patch.slice(0, 200) : '';
+    return Object.freeze({
+      targetLabel: `patch: ${contentPreviewDigest(patch)}`.slice(0, PREVIEW_LIMITS.target),
+      effect: 'modify',
+      reversible: false,
+      summary: 'apply bounded unified diff to workspace files',
+      riskNote: 'inspect the dry-run preview before approving',
+    });
+  }
   if (!WRITE_TOOLS.has(input.toolName)) return null;
   const target = safeRelative(input.arguments.path);
   if (target === null) return null;

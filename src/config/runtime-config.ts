@@ -103,6 +103,73 @@ function parseProviderEndpoints(
   return Object.freeze(entries);
 }
 
+
+interface OperatorTestCommand {
+  readonly id: string;
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly timeoutMs: number;
+}
+
+const ALLOWED_TEST_COMMANDS = new Set(['npm', 'node', 'git']);
+const FORBIDDEN_TEST_ARGS = /^-{0,2}(?:eval|e|exec|shell|sh|bash|cmd|c)$/i;
+
+function parseOperatorTestCommands(raw: string | undefined, workspaceRoot: string): readonly OperatorTestCommand[] {
+  if (raw === undefined || raw.trim().length === 0) return Object.freeze([]);
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new Error('CONCHBASE_TEST_COMMANDS must be a JSON array.');
+  }
+  if (!Array.isArray(value) || value.length > 8) {
+    throw new Error('CONCHBASE_TEST_COMMANDS must be an array of at most 8 entries.');
+  }
+  const ids = new Set<string>();
+  return Object.freeze(value.map((entry) => {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      throw new Error('test command must be an object.');
+    }
+    const record = entry as Record<string, unknown>;
+    const allowed = new Set(['id', 'command', 'args', 'cwd', 'timeoutMs']);
+    const unknown = Object.keys(record).filter((key) => !allowed.has(key));
+    if (unknown.length > 0) throw new Error(`unknown test command fields: ${unknown.join(', ')}`);
+    const id = boundedOperatorString(record.id, 'id', 80);
+    if (ids.has(id)) throw new Error(`duplicate test command id: ${id}`);
+    ids.add(id);
+    const command = boundedOperatorString(record.command, 'command', 40);
+    if (!ALLOWED_TEST_COMMANDS.has(command)) throw new Error(`command ${command} is not allowlisted.`);
+    const rawArgs = record.args ?? [];
+    if (!Array.isArray(rawArgs) || rawArgs.length > 16) throw new Error('args must be a bounded array.');
+    const args = rawArgs.map((arg) => {
+      const text = boundedOperatorString(arg, 'argument', 200);
+      if (FORBIDDEN_TEST_ARGS.test(text)) throw new Error(`argument ${text} is forbidden.`);
+      return text;
+    });
+    const cwd = path.resolve(workspaceRoot, boundedOperatorString(record.cwd ?? '.', 'cwd', 500));
+    if (cwd !== workspaceRoot && !cwd.startsWith(`${workspaceRoot}${path.sep}`)) {
+      throw new Error('cwd must stay inside the workspace.');
+    }
+    const timeoutMs = record.timeoutMs === undefined ? 30_000 : record.timeoutMs;
+    if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 120_000) {
+      throw new Error('timeoutMs must be between 1000 and 120000.');
+    }
+    return Object.freeze({ id, command, args: Object.freeze(args), cwd, timeoutMs });
+  }));
+}
+
+function boundedOperatorString(value: unknown, label: string, max: number): string {
+  if (typeof value !== 'string' || value.trim().length === 0 || value.length > max) {
+    throw new Error(`${label} must be a non-empty string of at most ${max} characters.`);
+  }
+  const text = value.trim();
+  if (/(?:sk-[A-Za-z0-9_-]{2,}|ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|\b(?:password|api[\s_-]?key|token|secret)\b\s*[:=]\s*\S+)/i.test(text)) {
+    throw new Error(`${label} contains secret-like content.`);
+  }
+  return text;
+}
+
 export interface RuntimeConfig {
   host: string;
   port: number;
@@ -148,6 +215,12 @@ export interface RuntimeConfig {
   enableLocalDraftsTools?: boolean;
   /** Personal knowledge tools, off unless explicitly enabled. */
   enableKnowledgeTools?: boolean;
+  /** Bounded developer workflow tools, off unless explicitly enabled. */
+  enableDeveloperTools?: boolean;
+  testCommands?: readonly {
+    readonly id: string; readonly command: string; readonly args: readonly string[];
+    readonly cwd: string; readonly timeoutMs: number;
+  }[];
   /**
    * Loopback search backend used by the opt-in `web_search` tool.
    *
@@ -278,6 +351,11 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
   const enableLocalTimeTools = env.CONCHBASE_ENABLE_LOCAL_TIME_TOOLS === '1';
   const enableLocalDraftsTools = env.CONCHBASE_ENABLE_LOCAL_DRAFTS_TOOLS === '1';
   const enableKnowledgeTools = env.CONCHBASE_ENABLE_KNOWLEDGE_TOOLS === '1';
+  const enableDeveloperTools = env.CONCHBASE_ENABLE_DEVELOPER_TOOLS === '1';
+  const testCommands = parseOperatorTestCommands(
+    env.CONCHBASE_TEST_COMMANDS,
+    path.resolve(env.CONCHBASE_WORKSPACE_ROOT ?? process.cwd()),
+  );
   const searchUrl = env.CONCHBASE_SEARCH_URL === undefined || env.CONCHBASE_SEARCH_URL.trim() === ''
     ? undefined
     : requireLoopbackUrl(env.CONCHBASE_SEARCH_URL, 'CONCHBASE_SEARCH_URL');
@@ -368,6 +446,8 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
     ...(enableLocalTimeTools ? { enableLocalTimeTools: true } : {}),
     ...(enableLocalDraftsTools ? { enableLocalDraftsTools: true } : {}),
     ...(enableKnowledgeTools ? { enableKnowledgeTools: true } : {}),
+    ...(enableDeveloperTools ? { enableDeveloperTools: true } : {}),
+    ...(testCommands.length > 0 ? { testCommands } : {}),
     ...(searchUrl ? { searchUrl } : {}),
     ...(allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
     workspaceRoot,

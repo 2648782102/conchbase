@@ -275,3 +275,15 @@ test('the prompt budget can be capped by the operator', () => {
     'a window too small to hold any prompt is refused',
   );
 });
+
+
+test('developer tools and test commands are opt-in and bounded', () => {
+  assert.equal(loadRuntimeConfig({}).enableDeveloperTools, undefined);
+  const config = loadRuntimeConfig({
+    CONCHBASE_ENABLE_DEVELOPER_TOOLS: '1',
+    CONCHBASE_TEST_COMMANDS: JSON.stringify([{ id: 'check', command: 'npm', args: ['test'], cwd: '.' }]),
+  });
+  assert.equal(config.enableDeveloperTools, true);
+  assert.equal(config.testCommands?.[0]?.id, 'check');
+  assert.throws(() => loadRuntimeConfig({ CONCHBASE_TEST_COMMANDS: '{' }), /CONCHBASE_TEST_COMMANDS/);
+});
