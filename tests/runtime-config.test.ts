@@ -112,6 +112,26 @@ test('rejects non-loopback hosts', () => {
   );
 });
 
+test('search URL is absent by default and validated when configured', () => {
+  assert.equal(loadRuntimeConfig({}).searchUrl, undefined);
+  assert.equal(loadRuntimeConfig({ CONCHBASE_SEARCH_URL: '' }).searchUrl, undefined);
+  assert.equal(
+    loadRuntimeConfig({ CONCHBASE_SEARCH_URL: 'http://127.0.0.1:4319/search' }).searchUrl,
+    'http://127.0.0.1:4319/search',
+  );
+  for (const value of [
+    'https://example.com/search',
+    'http://user:pass@127.0.0.1:4319/search',
+    'not-a-url',
+  ]) {
+    assert.throws(() => loadRuntimeConfig({ CONCHBASE_SEARCH_URL: value }), /CONCHBASE_SEARCH_URL/);
+  }
+  assert.throws(
+    () => loadRuntimeConfig({ CONCHBASE_SEARCH_URL: 42 as never }),
+    /CONCHBASE_SEARCH_URL/,
+  );
+});
+
 test('rejects invalid ports before the server starts', () => {
   for (const port of ['', '0', '65536', '3.5', '1e3', '0x10', 'abc']) {
     assert.throws(

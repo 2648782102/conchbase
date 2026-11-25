@@ -141,6 +141,13 @@ export interface RuntimeConfig {
    */
   enableHttpTools?: boolean;
   /**
+   * Loopback search backend used by the opt-in `web_search` tool.
+   *
+   * The URL is operator configuration only: a model supplies a query, never a
+   * target, headers, credentials, or provider parameters.
+   */
+  searchUrl?: string;
+  /**
    * Whether the HTTP tool may reach private, loopback, and link-local hosts.
    *
    * Operator-only and independent of `enableHttpTools`. Enabling the tool never
@@ -259,6 +266,9 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
   const allowToolWrites = env.CONCHBASE_ALLOW_TOOL_WRITES === '1';
   const enableGitTools = env.CONCHBASE_ENABLE_GIT_TOOLS === '1';
   const enableHttpTools = env.CONCHBASE_ENABLE_HTTP_TOOLS === '1';
+  const searchUrl = env.CONCHBASE_SEARCH_URL === undefined || env.CONCHBASE_SEARCH_URL.trim() === ''
+    ? undefined
+    : requireLoopbackUrl(env.CONCHBASE_SEARCH_URL, 'CONCHBASE_SEARCH_URL');
   const allowPrivateNetworks = env.CONCHBASE_ALLOW_PRIVATE_NETWORKS === '1';
   if (allowToolWrites && env.CONCHBASE_WORKSPACE_ROOT === undefined) {
     throw new Error(
@@ -342,6 +352,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
     ...(allowToolWrites ? { allowToolWrites: true } : {}),
     ...(enableGitTools ? { enableGitTools: true } : {}),
     ...(enableHttpTools ? { enableHttpTools: true } : {}),
+    ...(searchUrl ? { searchUrl } : {}),
     ...(allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
     workspaceRoot,
     executionMode,
