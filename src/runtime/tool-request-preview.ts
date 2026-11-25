@@ -32,6 +32,20 @@ const LOCAL_TIME_TOOLS = new Set([
   'calendar_create', 'calendar_update', 'calendar_delete',
   'reminder_create', 'reminder_snooze', 'reminder_complete',
 ]);
+const KNOWLEDGE_TOOLS = new Set(['memory_retract', 'project_export']);
+function knowledgePreview(input: { readonly toolName: string; readonly arguments: Readonly<Record<string, unknown>> }): ToolRequestPreview | null {
+  if (!KNOWLEDGE_TOOLS.has(input.toolName)) return null;
+  const value = typeof input.arguments.id === 'string' ? input.arguments.id : input.arguments.projectId;
+  const target = typeof value === 'string' ? value.slice(0, 80) : input.toolName;
+  return Object.freeze({
+    targetLabel: `${input.toolName}: ${target}`.slice(0, PREVIEW_LIMITS.target),
+    effect: 'modify',
+    reversible: false,
+    summary: `${input.toolName}: runtime-owned operation`,
+    riskNote: input.toolName === 'memory_retract' ? 'retraction cannot be silently undone' : 'exports Runtime-owned project data',
+  });
+}
+
 const DRAFT_TOOLS = new Set([
   'mail_draft_create', 'mail_draft_update', 'mail_draft_delete',
   'message_draft_create', 'message_draft_update', 'message_draft_delete',
@@ -147,6 +161,8 @@ export function buildToolRequestPreview(input: {
   if (localTime) return localTime;
   const draft = draftPreview(input);
   if (draft) return draft;
+  const knowledge = knowledgePreview(input);
+  if (knowledge) return knowledge;
   if (!WRITE_TOOLS.has(input.toolName)) return null;
   const target = safeRelative(input.arguments.path);
   if (target === null) return null;

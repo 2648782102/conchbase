@@ -62,3 +62,12 @@ test('default worker grants never include local draft tools', () => {
   const grants = defaultWorkerGrants(withDrafts, []);
   for (const name of ids) assert.equal(grants.some((grant) => grant.name === name), false);
 });
+
+
+test('default worker grants never include knowledge tools', () => {
+  const readOnly = createBuiltinReadTools({ root: process.cwd() });
+  const ids = ['memory_list', 'memory_propose', 'memory_retract', 'project_status', 'project_export'];
+  const withKnowledge = { ...readOnly, list: () => Object.freeze([...readOnly.list(), ...ids.map((id) => Object.freeze({ id, version: 1 as const, description: 'x', sideEffect: 'write' as const }))]) };
+  const grants = defaultWorkerGrants(withKnowledge, []);
+  for (const name of ids) assert.equal(grants.some((grant) => grant.name === name), false);
+});

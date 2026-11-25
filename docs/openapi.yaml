@@ -2709,7 +2709,7 @@ components:
           type: string
         family:
           type: string
-          enum: [core-local, core-local-write, git, network, search, documents, local-time, local-drafts, external-provider]
+          enum: [core-local, core-local-write, git, network, search, documents, local-time, local-drafts, personal-knowledge, external-provider]
         version:
           type: integer
         sideEffect:

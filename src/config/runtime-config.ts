@@ -146,6 +146,8 @@ export interface RuntimeConfig {
   enableLocalTimeTools?: boolean;
   /** Local mail/message draft tools, off unless explicitly enabled. */
   enableLocalDraftsTools?: boolean;
+  /** Personal knowledge tools, off unless explicitly enabled. */
+  enableKnowledgeTools?: boolean;
   /**
    * Loopback search backend used by the opt-in `web_search` tool.
    *
@@ -275,6 +277,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
   const enableDocumentTools = env.CONCHBASE_ENABLE_DOCUMENT_TOOLS === '1';
   const enableLocalTimeTools = env.CONCHBASE_ENABLE_LOCAL_TIME_TOOLS === '1';
   const enableLocalDraftsTools = env.CONCHBASE_ENABLE_LOCAL_DRAFTS_TOOLS === '1';
+  const enableKnowledgeTools = env.CONCHBASE_ENABLE_KNOWLEDGE_TOOLS === '1';
   const searchUrl = env.CONCHBASE_SEARCH_URL === undefined || env.CONCHBASE_SEARCH_URL.trim() === ''
     ? undefined
     : requireLoopbackUrl(env.CONCHBASE_SEARCH_URL, 'CONCHBASE_SEARCH_URL');
@@ -364,6 +367,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
     ...(enableDocumentTools ? { enableDocumentTools: true } : {}),
     ...(enableLocalTimeTools ? { enableLocalTimeTools: true } : {}),
     ...(enableLocalDraftsTools ? { enableLocalDraftsTools: true } : {}),
+    ...(enableKnowledgeTools ? { enableKnowledgeTools: true } : {}),
     ...(searchUrl ? { searchUrl } : {}),
     ...(allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
     workspaceRoot,

@@ -173,3 +173,12 @@ test('the API attaches a preview to a pending write request and keeps it on read
     await app.close();
   }
 });
+
+
+test('knowledge write previews name the target without dumping private data', () => {
+  const retract = buildToolRequestPreview({ toolName: 'memory_retract', arguments: { id: 'mem_1' }, existing: null });
+  assert.equal(retract?.targetLabel, 'memory_retract: mem_1');
+  assert.match(retract?.riskNote ?? '', /cannot|undone/i);
+  const exported = buildToolRequestPreview({ toolName: 'project_export', arguments: { projectId: 'p1' }, existing: null });
+  assert.equal(exported?.targetLabel, 'project_export: p1');
+});

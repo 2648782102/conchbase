@@ -350,6 +350,11 @@ coding model does not redo finished work.
   Runtime database with idempotency keys and tombstones, and never send or
   contact an external account. Owner: Runtime tool layer.
 
+  The personal-knowledge family is the seventh integration slice. Its memory
+  and project tools are operator-gated with
+  `CONCHBASE_ENABLE_KNOWLEDGE_TOOLS=1`, route through existing Runtime memory
+  and organization services, and never expose a second state schema.
+
 ## Current next task
 
 ### T1 — Prove the `openai-compatible` adapter against a real endpoint — done

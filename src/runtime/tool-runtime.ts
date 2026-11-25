@@ -13,6 +13,9 @@ import { createLocalTimeTools } from './local-time-tools.js';
 import type { LocalTimeStore } from './local-time-store.js';
 import { createDraftTools } from './draft-tools.js';
 import type { DraftStore } from './draft-store.js';
+import { createKnowledgeTools } from './knowledge-tools.js';
+import type { AgentMemoryStore } from './agent-memory.js';
+import type { OrganizationSnapshot } from './organization-contract.js';
 
 export interface ToolRuntime {
   readonly tools: ToolProvider;
@@ -52,6 +55,9 @@ export async function createToolRuntime(options: {
   readonly localTimeStore?: LocalTimeStore;
   readonly enableLocalDraftsTools?: boolean;
   readonly draftStore?: DraftStore;
+  readonly enableKnowledgeTools?: boolean;
+  readonly memoryStore?: AgentMemoryStore;
+  readonly organizationSnapshot?: () => OrganizationSnapshot;
   /**
    * Whether outbound HTTP may reach private, loopback, and link-local addresses.
    *
@@ -68,6 +74,9 @@ export async function createToolRuntime(options: {
     : null;
   const drafts = options.enableLocalDraftsTools && options.draftStore
     ? createDraftTools({ store: options.draftStore })
+    : null;
+  const knowledge = options.enableKnowledgeTools && options.memoryStore && options.organizationSnapshot
+    ? createKnowledgeTools({ memory: options.memoryStore, organization: options.organizationSnapshot })
     : null;
   const writes = options.allowWrites ? createBuiltinWriteTools({ root: options.root }) : null;
   // Git is a read-only provider layered on the filesystem tools. It is opt-in
@@ -102,6 +111,7 @@ export async function createToolRuntime(options: {
     ...(documents ? [documents] : []),
     ...(localTime ? [localTime] : []),
     ...(drafts ? [drafts] : []),
+    ...(knowledge ? [knowledge] : []),
     ...(writes ? [writes] : []),
     ...(git ? [git] : []),
     ...(http ? [http] : []),
