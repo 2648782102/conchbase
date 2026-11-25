@@ -70,7 +70,7 @@ test('tool catalog is additive and does not change the runtime capabilities arra
   try {
     const catalog = await app.inject({ method: 'GET', url: '/v1/tool-catalog' });
     assert.equal(catalog.statusCode, 200);
-    assert.equal(catalog.json().version, 3);
+    assert.equal(catalog.json().version, 4);
     assert.deepEqual(catalog.json().paths, ['/v1/tool-catalog']);
     assert.deepEqual(catalog.json().tools, []);
 

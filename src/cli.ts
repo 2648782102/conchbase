@@ -219,6 +219,7 @@ async function main(argv: readonly string[]): Promise<void> {
       ...(config.searchUrl ? { searchUrl: config.searchUrl } : {}),
       ...(config.enableDocumentTools ? { enableDocuments: true } : {}),
       ...(config.enableLocalTimeTools ? { enableLocalTimeTools: true, localTimeStore: sharedStore.localTime } : {}),
+      ...(config.enableLocalDraftsTools ? { enableLocalDraftsTools: true, draftStore: sharedStore.drafts } : {}),
       ...(config.allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
     });
     const service = createTaskService(sharedStore, {
@@ -419,6 +420,7 @@ async function main(argv: readonly string[]): Promise<void> {
       ...(config.searchUrl ? { searchUrl: config.searchUrl } : {}),
       ...(config.enableDocumentTools ? { enableDocuments: true } : {}),
       ...(config.enableLocalTimeTools ? { enableLocalTimeTools: true, localTimeStore: sharedStore.localTime } : {}),
+      ...(config.enableLocalDraftsTools ? { enableLocalDraftsTools: true, draftStore: sharedStore.drafts } : {}),
       ...(config.allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
   });
   const service = createTaskService(sharedStore, {

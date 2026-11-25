@@ -11,6 +11,8 @@ import { createLocalSearchTools } from './local-search.js';
 import { createDocumentTools } from './document-tools.js';
 import { createLocalTimeTools } from './local-time-tools.js';
 import type { LocalTimeStore } from './local-time-store.js';
+import { createDraftTools } from './draft-tools.js';
+import type { DraftStore } from './draft-store.js';
 
 export interface ToolRuntime {
   readonly tools: ToolProvider;
@@ -48,6 +50,8 @@ export async function createToolRuntime(options: {
   /** Local calendar/reminder tools, off unless both flag and store are present. */
   readonly enableLocalTimeTools?: boolean;
   readonly localTimeStore?: LocalTimeStore;
+  readonly enableLocalDraftsTools?: boolean;
+  readonly draftStore?: DraftStore;
   /**
    * Whether outbound HTTP may reach private, loopback, and link-local addresses.
    *
@@ -61,6 +65,9 @@ export async function createToolRuntime(options: {
   const documents = options.enableDocuments ? createDocumentTools({ root: options.root }) : null;
   const localTime = options.enableLocalTimeTools && options.localTimeStore
     ? createLocalTimeTools({ store: options.localTimeStore })
+    : null;
+  const drafts = options.enableLocalDraftsTools && options.draftStore
+    ? createDraftTools({ store: options.draftStore })
     : null;
   const writes = options.allowWrites ? createBuiltinWriteTools({ root: options.root }) : null;
   // Git is a read-only provider layered on the filesystem tools. It is opt-in
@@ -94,6 +101,7 @@ export async function createToolRuntime(options: {
     localSearch,
     ...(documents ? [documents] : []),
     ...(localTime ? [localTime] : []),
+    ...(drafts ? [drafts] : []),
     ...(writes ? [writes] : []),
     ...(git ? [git] : []),
     ...(http ? [http] : []),

@@ -337,6 +337,19 @@ coding model does not redo finished work.
   removes the whole family. PDF text extraction stays gated on an approved
   parser dependency or checked local binary.
 
+  The local-time family is the fifth integration slice. Its eight calendar and
+  reminder tools are operator-gated with `CONCHBASE_ENABLE_LOCAL_TIME_TOOLS=1`,
+  never auto-granted to presets or default workers, and persist in the Runtime
+  database with idempotency keys and tombstones. Owner: Runtime tool layer. No
+  credential is required, side effects use the existing approval and ledger,
+  and disabling the flag removes the whole family.
+
+  The local-drafts family is the sixth integration slice. Its eight mail and
+  message draft tools are operator-gated with
+  `CONCHBASE_ENABLE_LOCAL_DRAFTS_TOOLS=1`, never auto-granted, persist in the
+  Runtime database with idempotency keys and tombstones, and never send or
+  contact an external account. Owner: Runtime tool layer.
+
 ## Current next task
 
 ### T1 — Prove the `openai-compatible` adapter against a real endpoint — done

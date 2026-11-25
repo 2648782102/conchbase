@@ -96,6 +96,29 @@ test('local calendar and reminder writes produce bounded approval previews', () 
   assert.equal(JSON.stringify(secret).includes('sk-abcdefghijklmnopqrstuvwxyz'), false);
 });
 
+test('local draft writes show recipient and subject without exposing a secret body', () => {
+  const preview = buildToolRequestPreview({
+    toolName: 'mail_draft_create',
+    arguments: {
+      recipient: 'friend@example.com', subject: 'Hi',
+      body: 'sk-abcdefghijklmnopqrstuvwxyz', idempotencyKey: 'mail_1',
+    },
+    existing: null,
+  });
+  assert.ok(preview);
+  assert.equal(preview?.targetLabel, 'mail draft: friend@example.com');
+  assert.match(preview?.summary ?? '', /subject=Hi/);
+  assert.equal(JSON.stringify(preview).includes('sk-abcdefghijklmnopqrstuvwxyz'), false);
+
+  const discard = buildToolRequestPreview({
+    toolName: 'message_draft_delete',
+    arguments: { id: 'dra_1', confirm: 'DISCARD' },
+    existing: null,
+  });
+  assert.equal(discard?.targetLabel, 'message draft: dra_1');
+  assert.match(discard?.riskNote ?? '', /discard|cannot/i);
+});
+
 test('the API attaches a preview to a pending write request and keeps it on read', async () => {
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');

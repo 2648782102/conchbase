@@ -124,3 +124,13 @@ test('no capability preset implicitly grants local time tools', () => {
     }
   }
 });
+
+
+test('no capability preset implicitly grants local draft tools', () => {
+  const ids = ['mail_draft_create', 'mail_draft_update', 'mail_draft_list', 'mail_draft_delete', 'message_draft_create', 'message_draft_update', 'message_draft_list', 'message_draft_delete'];
+  const provider = tools(['workspace_read', ...ids]);
+  for (const preset of CAPABILITY_PRESETS) {
+    const grants = grantsForPreset(preset.id, provider, []);
+    for (const name of ids) assert.equal(grants.some((grant) => grant.name === name), false, `${preset.id} must not grant ${name}`);
+  }
+});

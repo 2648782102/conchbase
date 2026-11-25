@@ -45,8 +45,9 @@ Updated: 2026-11-25
   search, and opt-in document/ZIP inspection; see `ARCHITECTURE.md#tools`.
   `GET /v1/tool-catalog` publishes the additive tool surface without
   credentials or arguments. PDF text extraction remains unsupported.
-- Local calendar/reminder tools persist in the Runtime database, require an
-  operator flag and Agent grants, and never contact external accounts.
+- Local calendar/reminder and mail/message draft tools persist in the Runtime
+  database, require operator flags and Agent grants, and never contact external
+  accounts; drafts are never sent.
 - Runtime notices are authored `runtime`, not `assistant`, and are excluded from
   model context: they are the Runtime speaking and must not be replayed as one
   of the Agent's own turns. Only user turns and non-empty assistant turns reach

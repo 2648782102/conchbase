@@ -32,6 +32,47 @@ const LOCAL_TIME_TOOLS = new Set([
   'calendar_create', 'calendar_update', 'calendar_delete',
   'reminder_create', 'reminder_snooze', 'reminder_complete',
 ]);
+const DRAFT_TOOLS = new Set([
+  'mail_draft_create', 'mail_draft_update', 'mail_draft_delete',
+  'message_draft_create', 'message_draft_update', 'message_draft_delete',
+]);
+
+function draftPreview(input: {
+  readonly toolName: string;
+  readonly arguments: Readonly<Record<string, unknown>>;
+}): ToolRequestPreview | null {
+  if (!DRAFT_TOOLS.has(input.toolName)) return null;
+  const recipient = typeof input.arguments.recipient === 'string' ? input.arguments.recipient.slice(0, 120) : '';
+  const subject = typeof input.arguments.subject === 'string' ? input.arguments.subject.slice(0, 120) : '';
+  const id = typeof input.arguments.id === 'string' ? input.arguments.id.slice(0, 80) : '';
+  const kind = input.toolName.startsWith('mail') ? 'mail' : 'message';
+  const targetLabel = `${kind} draft: ${recipient || id || input.toolName}`.slice(0, PREVIEW_LIMITS.target);
+  const bodyLength = typeof input.arguments.body === 'string' ? Buffer.byteLength(input.arguments.body, 'utf8') : 0;
+  const summary = [
+    ...(subject ? [`subject=${subject}`] : []),
+    ...(bodyLength > 0 ? [`body ${bodyLength} bytes (withheld)`] : []),
+    ...(input.arguments.confirm === 'DISCARD' ? ['confirm=DISCARD'] : []),
+  ].join(' ').slice(0, PREVIEW_LIMITS.summary);
+  if (containsSecretLike(targetLabel) || containsSecretLike(summary)) {
+    return Object.freeze({
+      targetLabel: `${kind} draft: (withheld)`.slice(0, PREVIEW_LIMITS.target),
+      effect: input.toolName.endsWith('create') ? 'create' : 'modify',
+      reversible: !input.toolName.endsWith('delete'),
+      summary: `${input.toolName}: content withheld`,
+      riskNote: 'content looks secret-like and is not shown',
+    });
+  }
+  const riskNote = input.toolName.endsWith('delete')
+    ? 'discards a local draft and cannot be undone'.slice(0, PREVIEW_LIMITS.riskNote)
+    : '';
+  return Object.freeze({
+    targetLabel,
+    effect: input.toolName.endsWith('create') ? 'create' : 'modify',
+    reversible: !input.toolName.endsWith('delete'),
+    summary: `${input.toolName}: ${summary}`.slice(0, PREVIEW_LIMITS.summary),
+    ...(riskNote.length > 0 ? { riskNote } : {}),
+  });
+}
 
 function localTimePreview(input: {
   readonly toolName: string;
@@ -104,6 +145,8 @@ export function buildToolRequestPreview(input: {
 }): ToolRequestPreview | null {
   const localTime = localTimePreview(input);
   if (localTime) return localTime;
+  const draft = draftPreview(input);
+  if (draft) return draft;
   if (!WRITE_TOOLS.has(input.toolName)) return null;
   const target = safeRelative(input.arguments.path);
   if (target === null) return null;

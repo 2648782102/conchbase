@@ -167,6 +167,8 @@ class CancelOnFirstNodeStore implements TaskStore {
 
   get localTime() { return this.inner.localTime; }
 
+  get drafts() { return this.inner.drafts; }
+
   saveLoopState(taskId: string, state: string | null) { return this.inner.saveLoopState(taskId, state); }
   getLoopState(taskId: string) { return this.inner.getLoopState(taskId); }
   beginSideEffect(input: Parameters<TaskStore['beginSideEffect']>[0]) { return this.inner.beginSideEffect(input); }

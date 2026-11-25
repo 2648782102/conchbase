@@ -53,6 +53,7 @@ import type {
 import { SqliteAgentMemoryStore, type AgentMemoryStore } from './agent-memory.js';
 import { SqliteScheduleStore, type ScheduleStore } from './schedule.js';
 import { migrateLocalTimeSchema, SqliteLocalTimeStore, type LocalTimeStore } from './local-time-store.js';
+import { migrateDraftSchema, SqliteDraftStore, type DraftStore } from './draft-store.js';
 
 export interface TaskSnapshot {
   readonly id: string;
@@ -179,6 +180,7 @@ export interface TaskStore {
   readonly memory: AgentMemoryStore;
   readonly schedules: ScheduleStore;
   readonly localTime: LocalTimeStore;
+  readonly drafts: DraftStore;
   saveLoopState(taskId: string, state: string | null): void;
   getLoopState(taskId: string): string | null;
   /**
@@ -373,6 +375,7 @@ export class SqliteTaskStore implements TaskStore {
   readonly memory: AgentMemoryStore;
   readonly schedules: ScheduleStore;
   readonly localTime: LocalTimeStore;
+  readonly drafts: DraftStore;
   private readonly database: DatabaseSync;
   private readonly clock: () => string;
   private isOrganizationBootstrapTransaction = false;
@@ -387,6 +390,7 @@ export class SqliteTaskStore implements TaskStore {
     this.memory = new SqliteAgentMemoryStore(this.database);
     this.schedules = new SqliteScheduleStore(this.database);
     this.localTime = new SqliteLocalTimeStore(this.database);
+    this.drafts = new SqliteDraftStore(this.database);
     try {
       this.database.exec('PRAGMA busy_timeout = 0;');
       this.database.exec('PRAGMA foreign_keys = ON;');
@@ -394,6 +398,7 @@ export class SqliteTaskStore implements TaskStore {
       this.database.exec('PRAGMA journal_mode = WAL;');
       this.isOrganizationBootstrapTransaction = true;
       this.database.exec('BEGIN EXCLUSIVE;');
+      migrateDraftSchema(this.database);
       this.database.exec(`
         CREATE TABLE IF NOT EXISTS tasks (
           id TEXT PRIMARY KEY,

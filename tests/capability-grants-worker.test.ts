@@ -53,3 +53,12 @@ test('default worker grants never include local time tools', () => {
     assert.equal(grants.some((grant) => grant.name === name), false);
   }
 });
+
+
+test('default worker grants never include local draft tools', () => {
+  const readOnly = createBuiltinReadTools({ root: process.cwd() });
+  const ids = ['mail_draft_create', 'mail_draft_update', 'mail_draft_list', 'mail_draft_delete', 'message_draft_create', 'message_draft_update', 'message_draft_list', 'message_draft_delete'];
+  const withDrafts = { ...readOnly, list: () => Object.freeze([...readOnly.list(), ...ids.map((id) => Object.freeze({ id, version: 1 as const, description: 'x', sideEffect: 'write' as const }))]) };
+  const grants = defaultWorkerGrants(withDrafts, []);
+  for (const name of ids) assert.equal(grants.some((grant) => grant.name === name), false);
+});
