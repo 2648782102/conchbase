@@ -79,3 +79,19 @@ test('no capability preset grants web_extract', () => {
     assert.equal(grants.some((grant) => grant.name === 'web_extract'), false, `${preset.id} must not grant web_extract`);
   }
 });
+
+test('no capability preset implicitly grants the new search tools', () => {
+  const provider = tools([
+    'workspace_read',
+    'text_search',
+    'search_workspace',
+    'find_files',
+    'web_search',
+  ]);
+  for (const preset of CAPABILITY_PRESETS) {
+    const grants = grantsForPreset(preset.id, provider, []);
+    for (const name of ['search_workspace', 'find_files', 'web_search']) {
+      assert.equal(grants.some((grant) => grant.name === name), false, `${preset.id} must not grant ${name}`);
+    }
+  }
+});

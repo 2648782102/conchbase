@@ -1177,6 +1177,17 @@ paths:
           $ref: '#/components/responses/PlatformNotFoundError'
         '503':
           $ref: '#/components/responses/PlatformUnavailableError'
+  /v1/tool-catalog:
+    get:
+      operationId: getToolCatalog
+      summary: Read the additive catalog of registered tools. Does not expose credentials, arguments, or prompts.
+      responses:
+        '200':
+          description: Versioned tool catalog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolCatalog'
   /v1/capabilities:
     get:
       operationId: listCapabilities
@@ -2689,6 +2700,44 @@ components:
                 enum: [ok, warn, fail]
               detail:
                 type: string
+    ToolCatalogEntry:
+      type: object
+      additionalProperties: false
+      required: [id, family, version, sideEffect, requiresGrant]
+      properties:
+        id:
+          type: string
+        family:
+          type: string
+          enum: [core-local, core-local-write, git, network, search, external-provider]
+        version:
+          type: integer
+        sideEffect:
+          type: string
+          enum: [read, write, external]
+        requiresGrant:
+          type: boolean
+    ToolCatalog:
+      type: object
+      additionalProperties: false
+      required: [version, paths, tools, contractVersion, publicPaths]
+      properties:
+        version:
+          type: integer
+        paths:
+          type: array
+          items:
+            type: string
+        tools:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolCatalogEntry'
+        contractVersion:
+          type: integer
+        publicPaths:
+          type: array
+          items:
+            type: string
     RuntimeStatus:
       type: object
       additionalProperties: false

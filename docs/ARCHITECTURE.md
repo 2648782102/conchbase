@@ -246,11 +246,29 @@ boundary or the Agent's grant list.
 | Group | Tools | Effect |
 |---|---|---|
 | read | `workspace_list`, `workspace_read`, `text_search` | read |
+| search | `search_workspace`, `find_files` | read |
 | write | `workspace_write`, `workspace_delete`, `workspace_move`, `workspace_copy` | write |
 | git | `git_status`, `git_diff`, `git_log` | read |
 | git | `git_commit` | write |
 | git | `git_push` | external |
 | network | `http_fetch`, `web_extract` (opt-in) | external |
+| search | `web_search` (opt-in with `CONCHBASE_SEARCH_URL`) | external |
+
+The additive `GET /v1/tool-catalog` publishes id, family, version, side effect,
+and grant requirement without exposing credentials, arguments, or prompts. It
+does not change `GET /v1/runtime.capabilities`, which remains a compatibility
+array of feature strings.
+
+`web_search` uses an operator-configured loopback backend with a fixed
+`{query}` URL template. The first hop is trusted because the operator chose it;
+redirects still pass the private-network check. Query text cannot add URLs,
+headers, or provider parameters. Results are deduplicated, capped, labelled as
+untrusted data, and carry stable source ids in evidence.
+
+`search_workspace` and `find_files` are additive local tools: they cap files,
+matches, context, regex work, and time, and check both lexical and real paths
+against the workspace root. The older `text_search` stays unchanged for pinned
+Agent revisions.
 
 Two of the write tools have guards that are not about policy:
 

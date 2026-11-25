@@ -42,8 +42,10 @@ Updated: 2026-11-25
 - Attachments: images become content parts; text documents are inlined and
   labelled as data; PDF and other binary formats are refused.
 - Tools cover read, search, write, delete, move, copy, git, opt-in `http_fetch`,
-  bounded `web_extract`, and `git_push`, each bounded to the workspace or an
-  explicit target; see `ARCHITECTURE.md#tools`.
+  bounded `web_extract`, `git_push`, bounded `web_search`, and stronger local
+  `search_workspace`/`find_files`, each bounded to the workspace or an explicit
+  target; see `ARCHITECTURE.md#tools`. `GET /v1/tool-catalog` publishes the
+  additive tool surface without credentials or arguments.
 - Runtime notices are authored `runtime`, not `assistant`, and are excluded from
   model context: they are the Runtime speaking and must not be replayed as one
   of the Agent's own turns. Only user turns and non-empty assistant turns reach

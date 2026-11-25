@@ -40,6 +40,7 @@ export interface CreateAppOptions {
   agentChatService?: AgentChatService;
   workerCapabilityGrants?: () => readonly CapabilityGrant[];
   config?: RuntimeConfig;
+  toolCatalogProvider?: Parameters<typeof registerRuntimeRoute>[14];
 }
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -132,6 +133,7 @@ export function createApp(options: CreateAppOptions = {}) {
         perProjectActiveWork: options.config.perProjectActiveWork,
       }
       : undefined,
+    options.toolCatalogProvider,
   );
   registerConfigurationRoutes(app, options.taskService);
   registerEventRoutes(app, options.taskService);

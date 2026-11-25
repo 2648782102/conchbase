@@ -319,6 +319,7 @@ async function main(argv: readonly string[]): Promise<void> {
     const app = createApp({
       taskService: service,
       config,
+      toolCatalogProvider: toolRuntime.tools,
       bossModeService: bossMode,
       agentChatService: agentChat,
       executionService,

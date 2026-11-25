@@ -2,6 +2,11 @@ import type { FastifyInstance } from 'fastify';
 import type { ExecutionMode, LoopBudget } from '../../../config/runtime-config.js';
 import type { PermissionLevel } from '../../../kernel/policy.js';
 import {
+  createToolCatalog,
+  TOOL_CATALOG_CONTRACT_VERSION,
+  TOOL_CATALOG_PUBLIC_PATHS,
+} from '../../../runtime/tool-catalog.js';
+import {
   AGENT_CHAT_PUBLIC_PATHS,
   AGENT_CHAT_CONTRACT_VERSION,
 } from '../../../runtime/agent-chat.js';
@@ -45,6 +50,7 @@ export function registerRuntimeRoute(
   memoryEnabled = false,
   schedulesEnabled = false,
   scheduler?: { readonly globalActiveWork: number; readonly perProjectActiveWork: number },
+  tools?: Parameters<typeof createToolCatalog>[0],
 ): void {
   /*
    * `permissionLevel` is the decision; `executionMode` is only how it was
@@ -128,5 +134,14 @@ export function registerRuntimeRoute(
         'execution-modes',
       ]
       : [],
+  }));
+  app.get('/v1/tool-catalog', async () => ({
+    ...createToolCatalog(tools ?? {
+      list: () => Object.freeze([]),
+      has: () => false,
+      invoke: () => { throw new Error('not called'); },
+    }),
+    contractVersion: TOOL_CATALOG_CONTRACT_VERSION,
+    publicPaths: TOOL_CATALOG_PUBLIC_PATHS,
   }));
 }

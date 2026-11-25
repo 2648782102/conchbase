@@ -317,9 +317,16 @@ coding model does not redo finished work.
   private networks, one request per call, 64 KiB raw body, 8k characters by
   default (20k hard cap), and 10 links by default (25 hard cap); the Runtime
   task loop still bounds iterations and tool calls per turn.
-  Calendar, email, search, and trackers stay blocked until each has an owner,
-  credential boundary, rate limit, recovery path, audit evidence, and disable
-  path.
+  The search family is the third integration slice. `web_search` uses a
+  credential-free loopback backend configured by the operator, reuses the
+  bounded HTTP boundary with a trusted first hop, caps queries and results,
+  deduplicates and labels results as untrusted data, and is disabled when
+  `CONCHBASE_SEARCH_URL` is absent. `search_workspace` and `find_files` are
+  additive bounded local reads; `text_search` is unchanged. Owner: the Runtime
+  tool layer. Audit evidence comes from the existing side-effect ledger;
+  `CONCHBASE_ENABLE_HTTP_TOOLS=0` disables the network tool. Calendar, email,
+  and trackers stay blocked until each has an owner, credential boundary,
+  rate limit, recovery path, audit evidence, and disable path.
 
 ## Current next task
 

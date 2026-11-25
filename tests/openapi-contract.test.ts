@@ -261,6 +261,7 @@ test('docs/openapi.yaml declares the versioned task, event, and status contract'
       '/v1/auth/tokens',
       '/v1/auth/tokens/{tokenId}/revoke',
       '/v1/sources/local/events',
+      '/v1/tool-catalog',
       '/v1/capabilities',
       '/v1/secret-handles',
       '/v1/secret-handles/{handleId}/rotate',
