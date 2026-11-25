@@ -63,6 +63,40 @@ test('web_extract is exposed only when HTTP tools are enabled', async () => {
   }
 });
 
+test('web_search is exposed only with a configured search backend', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-tool-runtime-search-'));
+  try {
+    const withoutSearch = await createToolRuntime({ root: directory, enableHttp: true });
+    assert.equal(withoutSearch.tools.list().some((tool) => tool.id === 'web_search'), false);
+    await withoutSearch.close();
+
+    const withSearch = await createToolRuntime({
+      root: directory,
+      enableHttp: true,
+      searchUrl: 'http://127.0.0.1:4319/search?q={query}',
+    });
+    const searchTool = withSearch.tools.list().find((tool) => tool.id === 'web_search');
+    assert.equal(searchTool?.sideEffect, 'external');
+    await withSearch.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('stronger local search is registered alongside the unchanged text_search', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-tool-runtime-local-search-'));
+  try {
+    const runtime = await createToolRuntime({ root: directory });
+    const ids = runtime.tools.list().map((tool) => tool.id);
+    assert.equal(ids.includes('text_search'), true);
+    assert.equal(ids.includes('search_workspace'), true);
+    assert.equal(ids.includes('find_files'), true);
+    await runtime.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('skills are empty when no directory is configured', async () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-tool-runtime-skills-'));
   try {
