@@ -198,17 +198,41 @@ const TYPE_RANK: Record<MemoryType, number> = {
  * within a type, capped by both entry count and a total character budget so a
  * handful of long titles cannot crowd out the conversation itself.
  */
+/**
+ * Cheap, explainable relevance.
+ *
+ * A real embedding index would rank better, but it also needs a model call on
+ * every turn. Bounded keyword overlap gets the common case right — the user
+ * asks about a project by name — and, unlike recency alone, it cannot bury the
+ * one fact that matters behind twelve newer ones.
+ */
+function relevance(entry: AgentMemoryEntry, query: string): number {
+  const terms = query.toLowerCase().split(/[^\p{L}\p{N}_-]+/u).filter((term) => term.length >= 2);
+  if (terms.length === 0) return 0;
+  const haystack = `${entry.title} ${entry.body} ${entry.key} ${entry.scopeId}`.toLowerCase();
+  let score = 0;
+  for (const term of new Set(terms)) {
+    if (haystack.includes(term)) score += 1;
+  }
+  return score;
+}
+
 export function renderMemoryIndex(
   entries: readonly AgentMemoryEntry[],
-  limit = MEMORY_LIMITS.injected,
-  budget = MEMORY_PROMPT_BUDGET,
+  limit: number = MEMORY_LIMITS.injected,
+  budget: number = MEMORY_PROMPT_BUDGET,
+  query = '',
 ): string {
   if (entries.length === 0) return '';
-  const ranked = [...entries].sort((a, b) => {
-    const byType = (TYPE_RANK[a.type] ?? 9) - (TYPE_RANK[b.type] ?? 9);
+  const scored = entries.map((entry) => ({ entry, score: relevance(entry, query) }));
+  const ranked = scored.sort((a, b) => {
+    // When the turn names something, matching memories come first; type and
+    // recency only break ties. With no query this is the previous behaviour.
+    if (a.score !== b.score) return b.score - a.score;
+    const byType = (TYPE_RANK[a.entry.type] ?? 9) - (TYPE_RANK[b.entry.type] ?? 9);
     if (byType !== 0) return byType;
-    return b.createdAt.localeCompare(a.createdAt);
-  });
+    return b.entry.createdAt.localeCompare(a.entry.createdAt);
+  }).map((item) => item.entry);
   const bounded = ranked.slice(0, Math.max(0, Math.min(limit, MEMORY_LIMITS.injected)));
   const lines: string[] = [];
   let used = 0;

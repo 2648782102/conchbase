@@ -50,7 +50,7 @@ export class AgentChatMemory {
    * Never throws. Memory is an enhancement, and a store problem must not turn a
    * conversation into an error page.
    */
-  index(agentId: string): string {
+  index(agentId: string, query = ''): string {
     const memory = this.memory;
     if (!memory) return '';
     try {
@@ -58,7 +58,7 @@ export class AgentChatMemory {
         ...memory.list({ scope: 'agent', scopeId: agentId, limit: MEMORY_LIMITS.injected }),
         ...memory.list({ scope: 'runtime', limit: 4 }),
       ];
-      return renderMemoryIndex(entries);
+      return renderMemoryIndex(entries, undefined, undefined, query);
     } catch {
       return '';
     }

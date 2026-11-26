@@ -1309,7 +1309,7 @@ export class AgentChatService {
      * block is bounded by `renderMemoryIndex`, and it states its own limits so a
      * model does not treat a one-line index as full knowledge.
      */
-    const memory = this.memory?.index(record.agentId) ?? '';
+    const memory = this.memory?.index(record.agentId, text) ?? '';
     const withMemory = memory.length > 0
       ? `以下是关于这位用户的已知信息（仅作参考，如与本轮要求冲突以本轮为准）：\n${memory}\n\n`
       : '';

@@ -160,3 +160,19 @@ test('sqlite tombstones survive reopen', () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('a query names the memory that matters instead of only the newest', () => {
+  const memory = new InMemoryAgentMemoryStore();
+  {
+    try {
+    memory.write({ scope: 'agent', scopeId: 'agent_1', key: 'old_lantern', title: 'Lantern deploys on Fridays', body: 'release window' });
+    for (let index = 0; index < 12; index += 1) {
+      memory.write({ scope: 'agent', scopeId: 'agent_1', key: `noise_${index}`, title: `Unrelated note ${index}`, body: 'nothing here' });
+    }
+    const entries = memory.list({ scope: 'agent', scopeId: 'agent_1' });
+    const index = renderMemoryIndex(entries, 3, undefined, 'When does the lantern deploy?');
+    assert.match(index, /Lantern/, 'the matching memory must survive the cap');
+    assert.doesNotMatch(index, /Unrelated note 0/, 'newer unrelated notes are ranked below it');
+    } finally { /* in-memory store */ }
+  }
+});
