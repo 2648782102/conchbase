@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { spawn } from 'node:child_process';
 import { contentDigest } from './digest.js';
 import { containsSecretLike, containsSensitiveUrlTarget } from './secret-filter.js';
 import { requiredString } from './tool-parameter.js';
@@ -119,5 +120,46 @@ export function createDeviceTools(options: { readonly adapters?: DeviceAdapters 
     list: () => definitions,
     has: (toolId: string) => definitions.some((definition) => definition.id === toolId),
     invoke,
+  });
+}
+
+
+/**
+ * macOS production adapters.
+ *
+ * These are deliberately narrow: each is a fixed command with no model-supplied
+ * argv. They are only constructed when the operator enables device tools on
+ * darwin, and every failure degrades to `unavailable` instead of spawning a
+ * shell.
+ */
+export function createMacOsDeviceAdapters(options: {
+  readonly run?: (args: readonly string[], stdin?: string) => Promise<{ code: number; stdout: string; stderr: string }>;
+} = {}): DeviceAdapters {
+  const run = options.run ?? ((args: readonly string[], stdin?: string) => new Promise((resolve) => {
+    const child = spawn(args[0]!, [...args.slice(1)], { shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
+    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
+    child.on('error', () => resolve({ code: 127, stdout: '', stderr: 'adapter unavailable' }));
+    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
+    if (stdin !== undefined) child.stdin.end(stdin);
+    else child.stdin.end();
+  }));
+  return Object.freeze({
+    async clipboardRead() {
+      const result = await run(['pbpaste']);
+      if (result.code !== 0) throw new ToolRejectedError('unavailable', 'clipboard read failed.');
+      return result.stdout;
+    },
+    async clipboardWrite(value: string) {
+      const result = await run(['pbcopy'], value);
+      if (result.code !== 0) throw new ToolRejectedError('unavailable', 'clipboard write failed.');
+    },
+    async notify(title: string, message: string) {
+      const script = `display notification ${JSON.stringify(message)} with title ${JSON.stringify(title)}`;
+      const result = await run(['osascript', '-e', script]);
+      if (result.code !== 0) throw new ToolRejectedError('unavailable', 'notification failed.');
+    },
   });
 }

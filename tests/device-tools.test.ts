@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import test from 'node:test';
-import { createDeviceTools, type DeviceAdapters } from '../src/runtime/device-tools.js';
+import { createDeviceTools, createMacOsDeviceAdapters, type DeviceAdapters } from '../src/runtime/device-tools.js';
 import { ToolRejectedError } from '../src/runtime/tool-provider.js';
 
 function adapters(): DeviceAdapters {
@@ -52,6 +52,29 @@ test('clipboard tools round trip bounded text and fail closed without an adapter
   const withoutAdapters = createDeviceTools({});
   await assert.rejects(
     async () => await withoutAdapters.invoke('clipboard_read', {}),
+    (cause: unknown) => cause instanceof ToolRejectedError && cause.code === 'unavailable',
+  );
+});
+
+test('macOS adapters run fixed commands and surface failures as unavailable', async () => {
+  const calls: string[][] = [];
+  const adapters = createMacOsDeviceAdapters({
+    run: async (args) => {
+      calls.push([...args]);
+      return { code: 0, stdout: 'clipboard text', stderr: '' };
+    },
+  });
+  assert.equal(await adapters.clipboardRead?.(), 'clipboard text');
+  await adapters.clipboardWrite?.('value');
+  await adapters.notify?.('Title', 'Message');
+  assert.deepEqual(calls.map((args) => args[0]), ['pbpaste', 'pbcopy', 'osascript']);
+  assert.equal(calls[2]?.includes('shell'), false);
+
+  const failing = createMacOsDeviceAdapters({
+    run: async () => ({ code: 1, stdout: '', stderr: 'denied' }),
+  });
+  await assert.rejects(
+    async () => await failing.notify?.('Title', 'Message'),
     (cause: unknown) => cause instanceof ToolRejectedError && cause.code === 'unavailable',
   );
 });

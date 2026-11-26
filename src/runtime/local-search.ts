@@ -177,9 +177,6 @@ function walkFiles(root: string, start: string): { files: WalkedFile[]; truncate
   return { files, truncated: internalTruncated };
 }
 
-function limitReached(matchCount: number, limit: number): boolean {
-  return matchCount > 0 && matchCount >= limit;
-}
 
 function readTextFile(absolute: string): { text: string; truncated: boolean } | undefined {
   let descriptor: number | undefined;
@@ -235,6 +232,7 @@ export function createLocalSearchTools(options: { root: string }): ToolProvider 
     let matchCount = 0;
     let skipped = 0;
     let fileTruncated = false;
+    let moreMatches = false;
     for (const file of walked.files) {
       if (include && !include.test(path.basename(file.relative))) continue;
       if (exclude && exclude.test(path.basename(file.relative))) continue;
@@ -248,17 +246,19 @@ export function createLocalSearchTools(options: { root: string }): ToolProvider 
       if (fileTruncated) sourceLines.pop();
       for (const line of sourceLines) {
         if (!matcher(line)) continue;
-        matchCount += 1;
-        resultLines.push(`${file.relative}: ${line.slice(0, MAX_CONTEXT_CHARS)}`);
-        if (matchCount >= maxMatches) break;
+        if (matchCount < maxMatches) {
+          matchCount += 1;
+          resultLines.push(`${file.relative}: ${line.slice(0, MAX_CONTEXT_CHARS)}`);
+        } else {
+          moreMatches = true;
+        }
       }
-      if (matchCount >= maxMatches) break;
     }
     const { text: resultSummary, truncated: outputTruncated } = summary(resultLines.join('\n'));
     const secretWithheld = resultSummary.startsWith('Local search result withheld');
     let status: 'ok' | 'empty' | 'truncated' | 'secret_withheld' = 'ok';
     if (secretWithheld) status = 'secret_withheld';
-    else if (walked.truncated || outputTruncated || fileTruncated || limitReached(matchCount, maxMatches)) status = 'truncated';
+    else if (walked.truncated || outputTruncated || fileTruncated || moreMatches) status = 'truncated';
     else if (matchCount === 0) status = 'empty';
     return withToolStatus({
       ok: true,
@@ -283,17 +283,18 @@ export function createLocalSearchTools(options: { root: string }): ToolProvider 
     const maxEntries = integerArg(args, 'maxEntries', MAX_ENTRIES, MAX_ENTRIES);
     const walked = walkFiles(root, start);
     const matches: string[] = [];
+    let moreMatches = false;
     for (const file of walked.files) {
       if (!pattern.test(path.basename(file.relative))) continue;
-      matches.push(file.relative);
-      if (matches.length >= maxEntries) break;
+      if (matches.length < maxEntries) matches.push(file.relative);
+      else moreMatches = true;
     }
     const { text: resultSummary, truncated: outputTruncated } = summary(matches.length === 0 ? 'No matching files.' : matches.join('\n'));
     const secretWithheld = resultSummary.startsWith('Local search result withheld');
     let status: 'ok' | 'empty' | 'truncated' | 'secret_withheld' = 'ok';
     if (secretWithheld) status = 'secret_withheld';
     else if (matches.length === 0 && !walked.truncated) status = 'empty';
-    else if (walked.truncated || outputTruncated || limitReached(matches.length, maxEntries)) status = 'truncated';
+    else if (walked.truncated || outputTruncated || moreMatches) status = 'truncated';
     return withToolStatus({
       ok: true,
       summary: resultSummary,

@@ -9,6 +9,7 @@ import { IsolatedExecutionService } from './runtime/isolated-execution.js';
 import { PrimaryConversationService } from './runtime/primary-conversation.js';
 import { MagpieModelCatalog } from './runtime/model-catalog.js';
 import { createTaskService } from './runtime/task-service.js';
+import { createMacOsDeviceAdapters } from './runtime/device-tools.js';
 import { SqliteTaskStore } from './runtime/task-store.js';
 import {
   createOpenAiCompatibleBossConversationParser,
@@ -226,6 +227,10 @@ async function main(argv: readonly string[]): Promise<void> {
         organizationSnapshot: () => sharedStore.organization.get(),
       } : {}),
       ...(config.enableDeveloperTools ? { enableDeveloperTools: true, testCommands: config.testCommands } : {}),
+      ...(config.enableDeviceTools ? {
+        enableDeviceTools: true,
+        ...(process.platform === 'darwin' ? { deviceAdapters: createMacOsDeviceAdapters() } : {}),
+      } : {}),
       ...(config.allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
     });
     const service = createTaskService(sharedStore, {
@@ -433,6 +438,10 @@ async function main(argv: readonly string[]): Promise<void> {
         organizationSnapshot: () => sharedStore.organization.get(),
       } : {}),
       ...(config.enableDeveloperTools ? { enableDeveloperTools: true, testCommands: config.testCommands } : {}),
+      ...(config.enableDeviceTools ? {
+        enableDeviceTools: true,
+        ...(process.platform === 'darwin' ? { deviceAdapters: createMacOsDeviceAdapters() } : {}),
+      } : {}),
       ...(config.allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
   });
   const service = createTaskService(sharedStore, {
