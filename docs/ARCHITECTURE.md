@@ -261,6 +261,13 @@ boundary or the Agent's grant list.
 | developer | `diff_apply`, `test_run`, `repo_search` (opt-in with `CONCHBASE_ENABLE_DEVELOPER_TOOLS=1`) | write/read |
 | device | `system_info`, `notify`, `clipboard_read`, `clipboard_write` (opt-in with `CONCHBASE_ENABLE_DEVICE_TOOLS=1`) | read/write |
 
+A due reminder is announced in the Boss conversation when one exists; with no
+Boss conversation open it falls back to a local OS notification rather than
+being dropped. Draft sending has the same shape: with `CONCHBASE_DRAFT_OUTBOX`
+set to an absolute path, `mail_send`/`message_send` write one atomically renamed
+JSON file per message, which is an auditable local hand-off — not a claim that a
+provider delivered it.
+
 Token usage is taken from the provider response, never estimated. When a
 provider omits `usage`, the task keeps no numbers instead of publishing zeros.
 Each model call records `agent_loop.provider_usage` (input tokens, output

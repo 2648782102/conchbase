@@ -26,6 +26,7 @@ import { createScheduleRunner } from './runtime/schedule-runner.js';
 import { createLocalTimeDueRunner } from './runtime/local-time-due.js';
 import { createPdfExtractor } from './runtime/pdf-text.js';
 import { createProviderVision } from './runtime/image-tools.js';
+import { createOutboxSender } from './runtime/outbox-sender.js';
 import { OpenAiChatCompletionsProvider } from './runtime/magpie-provider.js';
 import { createOpenAiCompatibleSummarizer } from './runtime/context-summary.js';
 import { createAutomaticBackup } from './runtime/automatic-backup.js';
@@ -240,6 +241,9 @@ async function main(argv: readonly string[]): Promise<void> {
       } : {}),
       ...(config.enableLocalTimeTools ? { enableLocalTimeTools: true, localTimeStore: sharedStore.localTime } : {}),
       ...(config.enableLocalDraftsTools ? { enableLocalDraftsTools: true, draftStore: sharedStore.drafts } : {}),
+      ...(config.enableLocalDraftsTools && config.draftOutboxDirectory ? {
+        draftSender: createOutboxSender({ directory: config.draftOutboxDirectory }),
+      } : {}),
       ...(config.enableKnowledgeTools ? {
         enableKnowledgeTools: true,
         memoryStore: sharedStore.memory,
@@ -399,18 +403,29 @@ async function main(argv: readonly string[]): Promise<void> {
      * due time is only a note; the Runtime never speaks. Each tick announces at
      * most once per item and leaves a failed announcement unfired for retry.
      */
+    const osNotifier = config.enableDeviceTools && process.platform === 'darwin'
+      ? async (body: string) => { await createMacOsDeviceAdapters().notify?.('Conchbase 提醒', body.slice(0, 400)); }
+      : undefined;
     const localTimeDue = config.enableLocalTimeTools
       ? createLocalTimeDueRunner({
         store: sharedStore.localTime,
         notify: async (body) => {
           const listed = await agentChat.listConversations(50);
           const conversationId = listed.conversations.find((conversation) => conversation.agentId === BOSS_AGENT_ID)?.id;
-          if (!conversationId) return;
-          agentChat.announceBossNotice({
-            conversationId,
-            body,
-            idempotencyKey: `local-time:${createHash('sha256').update(body).digest('hex').slice(0, 16)}`,
-          });
+          if (conversationId) {
+            agentChat.announceBossNotice({
+              conversationId,
+              body,
+              idempotencyKey: `local-time:${createHash('sha256').update(body).digest('hex').slice(0, 16)}`,
+            });
+            return;
+          }
+          /*
+           * No Boss conversation yet. Dropping the reminder here would make a
+           * due item silently disappear, which is worse than a plain OS
+           * notification: the user still needs to be told.
+           */
+          await osNotifier?.(body);
         },
       })
       : null;
@@ -490,6 +505,9 @@ async function main(argv: readonly string[]): Promise<void> {
       } : {}),
       ...(config.enableLocalTimeTools ? { enableLocalTimeTools: true, localTimeStore: sharedStore.localTime } : {}),
       ...(config.enableLocalDraftsTools ? { enableLocalDraftsTools: true, draftStore: sharedStore.drafts } : {}),
+      ...(config.enableLocalDraftsTools && config.draftOutboxDirectory ? {
+        draftSender: createOutboxSender({ directory: config.draftOutboxDirectory }),
+      } : {}),
       ...(config.enableKnowledgeTools ? {
         enableKnowledgeTools: true,
         memoryStore: sharedStore.memory,

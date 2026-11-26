@@ -77,3 +77,18 @@ test('a failing announcer does not mark the item fired', async () => {
     assert.equal((await runner.runOnce()).length, 1, 'a failed announcement is retried next tick');
   } finally { cleanup(); }
 });
+
+test('a failed announcement is not marked fired, so it is retried', async () => {
+  const { store: local, cleanup } = store();
+  try {
+    local.createReminder({ title: 'Retry', dueAt: '2026-01-01T09:00:00.000Z', idempotencyKey: 'r9' }, '2025-12-31T00:00:00.000Z');
+    let calls = 0;
+    const runner = createLocalTimeDueRunner({
+      store: local,
+      now: () => '2026-01-01T10:00:00.000Z',
+      notify: async () => { calls += 1; if (calls === 1) throw new Error('no sink'); },
+    });
+    await runner.runOnce();
+    assert.equal((await runner.runOnce()).length, 1, 'a dropped sink must not swallow the reminder');
+  } finally { cleanup(); }
+});

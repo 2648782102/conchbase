@@ -239,6 +239,8 @@ export interface RuntimeConfig {
   enableLocalTimeTools?: boolean;
   /** Local mail/message draft tools, off unless explicitly enabled. */
   enableLocalDraftsTools?: boolean;
+  /** Directory that receives sent drafts when no mail provider is configured. */
+  draftOutboxDirectory?: string;
   /** Personal knowledge tools, off unless explicitly enabled. */
   enableKnowledgeTools?: boolean;
   /** Bounded developer workflow tools, off unless explicitly enabled. */
@@ -381,6 +383,10 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
   const pdfExtractor = parsePdfExtractor(env.CONCHBASE_PDF_EXTRACTOR, env.CONCHBASE_PDF_EXTRACTOR_ARGS);
   const enableLocalTimeTools = env.CONCHBASE_ENABLE_LOCAL_TIME_TOOLS === '1';
   const enableLocalDraftsTools = env.CONCHBASE_ENABLE_LOCAL_DRAFTS_TOOLS === '1';
+  const draftOutboxDirectory = env.CONCHBASE_DRAFT_OUTBOX;
+  if (draftOutboxDirectory !== undefined && !path.isAbsolute(draftOutboxDirectory)) {
+    throw new Error('CONCHBASE_DRAFT_OUTBOX must be an absolute path.');
+  }
   const enableKnowledgeTools = env.CONCHBASE_ENABLE_KNOWLEDGE_TOOLS === '1';
   const enableDeveloperTools = env.CONCHBASE_ENABLE_DEVELOPER_TOOLS === '1';
   const enableDeviceTools = env.CONCHBASE_ENABLE_DEVICE_TOOLS === '1';
@@ -480,6 +486,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
     ...(pdfExtractor ? { pdfExtractor } : {}),
     ...(enableLocalTimeTools ? { enableLocalTimeTools: true } : {}),
     ...(enableLocalDraftsTools ? { enableLocalDraftsTools: true } : {}),
+    ...(draftOutboxDirectory ? { draftOutboxDirectory } : {}),
     ...(enableKnowledgeTools ? { enableKnowledgeTools: true } : {}),
     ...(enableDeveloperTools ? { enableDeveloperTools: true } : {}),
     ...(enableDeviceTools ? { enableDeviceTools: true } : {}),
