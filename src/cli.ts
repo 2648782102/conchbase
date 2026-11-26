@@ -24,6 +24,7 @@ import { createOpenAiCompatibleMemoryReviewer } from './runtime/memory-review.js
 import { AgentChatMemory, createOpenAiCompatibleMemoryProposer } from './runtime/agent-chat-memory.js';
 import { createScheduleRunner } from './runtime/schedule-runner.js';
 import { createLocalTimeDueRunner } from './runtime/local-time-due.js';
+import { createPdfExtractor } from './runtime/pdf-text.js';
 import { createOpenAiCompatibleSummarizer } from './runtime/context-summary.js';
 import { createAutomaticBackup } from './runtime/automatic-backup.js';
 import { assertSupportedNode } from './runtime/node-version.js';
@@ -221,7 +222,10 @@ async function main(argv: readonly string[]): Promise<void> {
   ...(config.enableGitTools ? { enableGit: true } : {}),
       ...(config.enableHttpTools ? { enableHttp: true } : {}),
       ...(config.searchUrl ? { searchUrl: config.searchUrl, enableSearchTools: true } : {}),
-      ...(config.enableDocumentTools ? { enableDocuments: true } : {}),
+      ...(config.enableDocumentTools ? {
+        enableDocuments: true,
+        ...(config.pdfExtractor ? { pdf: createPdfExtractor(config.pdfExtractor) } : {}),
+      } : {}),
       ...(config.enableLocalTimeTools ? { enableLocalTimeTools: true, localTimeStore: sharedStore.localTime } : {}),
       ...(config.enableLocalDraftsTools ? { enableLocalDraftsTools: true, draftStore: sharedStore.drafts } : {}),
       ...(config.enableKnowledgeTools ? {
@@ -458,7 +462,10 @@ async function main(argv: readonly string[]): Promise<void> {
   ...(config.enableGitTools ? { enableGit: true } : {}),
       ...(config.enableHttpTools ? { enableHttp: true } : {}),
       ...(config.searchUrl ? { searchUrl: config.searchUrl, enableSearchTools: true } : {}),
-      ...(config.enableDocumentTools ? { enableDocuments: true } : {}),
+      ...(config.enableDocumentTools ? {
+        enableDocuments: true,
+        ...(config.pdfExtractor ? { pdf: createPdfExtractor(config.pdfExtractor) } : {}),
+      } : {}),
       ...(config.enableLocalTimeTools ? { enableLocalTimeTools: true, localTimeStore: sharedStore.localTime } : {}),
       ...(config.enableLocalDraftsTools ? { enableLocalDraftsTools: true, draftStore: sharedStore.drafts } : {}),
       ...(config.enableKnowledgeTools ? {

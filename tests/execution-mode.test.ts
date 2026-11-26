@@ -206,7 +206,7 @@ test('runtime publishes the execution mode', async () => {
     assert.equal(body.executionMode, 'unrestricted');
     assert.equal(body.executionModeIsLegacy, true, 'the legacy field is labelled');
     assert.ok(body.capabilities.includes('execution-modes'));
-    assert.deepEqual(body.loopBudget, { maxIterations: 6, maxToolCallsPerTurn: 4, deadlineMs: 120_000 });
+    assert.deepEqual(body.loopBudget, { maxIterations: 12, maxToolCallsPerTurn: 4, deadlineMs: 120_000 });
   } finally {
     await app.close();
     await service.stop();

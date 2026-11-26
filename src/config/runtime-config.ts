@@ -14,7 +14,7 @@ export interface LoopBudget {
 }
 
 const LOOP_BUDGET_LIMITS = Object.freeze({
-  maxIterations: { fallback: 6, min: 1, max: 64 },
+  maxIterations: { fallback: 12, min: 1, max: 64 },
   maxToolCallsPerTurn: { fallback: 4, min: 1, max: 16 },
   deadlineMs: { fallback: 120_000, min: 1_000, max: 1_800_000 },
 });
@@ -170,6 +170,26 @@ function boundedOperatorString(value: unknown, label: string, max: number): stri
   return text;
 }
 
+function parsePdfExtractor(
+  executable: string | undefined,
+  argsJson: string | undefined,
+): { readonly executable: string; readonly args: readonly string[] } | undefined {
+  if (executable === undefined || executable.trim().length === 0) return undefined;
+  const exe = executable.trim();
+  if (exe.length > 500) throw new Error('CONCHBASE_PDF_EXTRACTOR must be a bounded path.');
+  let args: unknown = ['-layout', '{{pdf}}', '-'];
+  if (argsJson !== undefined && argsJson.trim().length > 0) {
+    try { args = JSON.parse(argsJson); } catch { throw new Error('CONCHBASE_PDF_EXTRACTOR_ARGS must be a JSON array.'); }
+  }
+  if (!Array.isArray(args) || args.length > 8 || args.some((arg) => typeof arg !== 'string' || arg.length > 300)) {
+    throw new Error('CONCHBASE_PDF_EXTRACTOR_ARGS must be an array of at most 8 bounded strings.');
+  }
+  if (!args.some((arg) => arg === '{{pdf}}' || arg === '{{out}}')) {
+    throw new Error('CONCHBASE_PDF_EXTRACTOR_ARGS must reference {{pdf}} or {{out}}.');
+  }
+  return Object.freeze({ executable: exe, args: Object.freeze(args as string[]) });
+}
+
 export interface RuntimeConfig {
   host: string;
   port: number;
@@ -211,6 +231,8 @@ export interface RuntimeConfig {
   /** Web search tools, off unless explicitly enabled. */
   enableSearchTools?: boolean;
   enableDocumentTools?: boolean;
+  /** Optional fixed argv for a local PDF text extractor. */
+  pdfExtractor?: { readonly executable: string; readonly args: readonly string[] };
   /** Local calendar/reminder tools, off unless explicitly enabled. */
   enableLocalTimeTools?: boolean;
   /** Local mail/message draft tools, off unless explicitly enabled. */
@@ -353,6 +375,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
   const enableHttpTools = env.CONCHBASE_ENABLE_HTTP_TOOLS === '1';
   const enableSearchTools = env.CONCHBASE_ENABLE_SEARCH_TOOLS === '1';
   const enableDocumentTools = env.CONCHBASE_ENABLE_DOCUMENT_TOOLS === '1';
+  const pdfExtractor = parsePdfExtractor(env.CONCHBASE_PDF_EXTRACTOR, env.CONCHBASE_PDF_EXTRACTOR_ARGS);
   const enableLocalTimeTools = env.CONCHBASE_ENABLE_LOCAL_TIME_TOOLS === '1';
   const enableLocalDraftsTools = env.CONCHBASE_ENABLE_LOCAL_DRAFTS_TOOLS === '1';
   const enableKnowledgeTools = env.CONCHBASE_ENABLE_KNOWLEDGE_TOOLS === '1';
@@ -450,6 +473,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
     ...(enableHttpTools ? { enableHttpTools: true } : {}),
     ...(enableSearchTools ? { enableSearchTools: true } : {}),
     ...(enableDocumentTools ? { enableDocumentTools: true } : {}),
+    ...(pdfExtractor ? { pdfExtractor } : {}),
     ...(enableLocalTimeTools ? { enableLocalTimeTools: true } : {}),
     ...(enableLocalDraftsTools ? { enableLocalDraftsTools: true } : {}),
     ...(enableKnowledgeTools ? { enableKnowledgeTools: true } : {}),

@@ -60,7 +60,7 @@ function zipFixture(members: readonly ZipMember[]): Buffer {
   return Buffer.concat([...locals, centralDirectory, end]);
 }
 
-test('document tools are read-only and advertise strict schemas', () => {
+test('document tools are read-only and advertise strict schemas', async () => {
   const { root, cleanup } = withRoot();
   try {
     const tools = createDocumentTools({ root });
@@ -88,8 +88,8 @@ test('document tools are read-only and advertise strict schemas', () => {
     );
     assert.equal(tools.has('document_read'), true);
     assert.equal(tools.has('nope'), false);
-    assert.throws(
-      () => tools.invoke('nope', { path: 'a.txt' }),
+    await assert.rejects(
+      async () => await tools.invoke('nope', { path: 'a.txt' }),
       (cause: unknown) => cause instanceof ToolRejectedError && cause.code === 'unknown_tool',
     );
   } finally {
@@ -287,5 +287,27 @@ test('archive_list returns bounded safe member metadata', async () => {
     assert.doesNotMatch(String(result.summary), /nested\/b\.md/);
   } finally {
     cleanup();
+  }
+});
+
+test('document_read uses a configured PDF extractor and fails closed without one', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'conchbase-pdf-'));
+  try {
+    writeFileSync(path.join(root, 'paper.pdf'), Buffer.from('%PDF-1.4\nfake', 'utf8'));
+    const without = createDocumentTools({ root });
+    await assert.rejects(
+      async () => await without.invoke('document_read', { path: 'paper.pdf' }),
+      (cause: unknown) => cause instanceof ToolRejectedError && cause.code === 'unsupported_format',
+    );
+    const withExtractor = createDocumentTools({
+      root,
+      pdf: { id: 'fixture', extract: async () => 'Extracted paper text' },
+    });
+    const result = await withExtractor.invoke('document_read', { path: 'paper.pdf' });
+    assert.equal(result.evidence?.facts.status, 'ok');
+    assert.equal(result.evidence?.facts.format, 'pdf');
+    assert.match(String(result.summary), /Extracted paper text/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

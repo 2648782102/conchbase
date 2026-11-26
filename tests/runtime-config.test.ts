@@ -13,7 +13,7 @@ test('uses loopback defaults', () => {
     executionMode: 'restricted',
     permissionLevel: 'standard',
     workspaceRoot: process.cwd(),
-    loopBudget: { maxIterations: 6, maxToolCallsPerTurn: 4, deadlineMs: 120_000 },
+    loopBudget: { maxIterations: 12, maxToolCallsPerTurn: 4, deadlineMs: 120_000 },
     workerSliceIterations: 0,
     projectIdleMs: 30 * 60 * 1000,
     globalActiveWork: 8,
@@ -37,7 +37,7 @@ test('accepts configured loopback host and decimal port', () => {
       executionMode: 'restricted',
       permissionLevel: 'standard',
       workspaceRoot: process.cwd(),
-      loopBudget: { maxIterations: 6, maxToolCallsPerTurn: 4, deadlineMs: 120_000 },
+      loopBudget: { maxIterations: 12, maxToolCallsPerTurn: 4, deadlineMs: 120_000 },
       workerSliceIterations: 0,
       projectIdleMs: 30 * 60 * 1000,
       globalActiveWork: 8,
@@ -84,7 +84,7 @@ test('accepts operator loop budgets within the documented ranges', () => {
   }).loopBudget;
   assert.deepEqual(budget, { maxIterations: 30, maxToolCallsPerTurn: 8, deadlineMs: 600_000 });
   assert.deepEqual(loadRuntimeConfig({}).loopBudget, {
-    maxIterations: 6,
+    maxIterations: 12,
     maxToolCallsPerTurn: 4,
     deadlineMs: 120_000,
   });

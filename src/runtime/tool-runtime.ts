@@ -9,6 +9,7 @@ import { createBuiltinHttpTools } from './http-tools.js';
 import { createBuiltinWebSearchTool } from './web-search.js';
 import { createLocalSearchTools } from './local-search.js';
 import { createDocumentTools } from './document-tools.js';
+import type { PdfExtractor } from './pdf-text.js';
 import { createLocalTimeTools } from './local-time-tools.js';
 import type { LocalTimeStore } from './local-time-store.js';
 import { createDraftTools } from './draft-tools.js';
@@ -57,6 +58,7 @@ export async function createToolRuntime(options: {
   readonly enableSearchTools?: boolean;
   /** Document reading tools, off unless explicitly enabled. */
   readonly enableDocuments?: boolean;
+  readonly pdf?: PdfExtractor;
   /** Local calendar/reminder tools, off unless both flag and store are present. */
   readonly enableLocalTimeTools?: boolean;
   readonly localTimeStore?: LocalTimeStore;
@@ -86,7 +88,7 @@ export async function createToolRuntime(options: {
   const localSearch = createLocalSearchTools({ root: options.root });
   const allOpen = level === 'trusted';
   const documents = (options.enableDocuments || allOpen) && allowed({ id: 'document_read', sideEffect: 'read' })
-    ? createDocumentTools({ root: options.root })
+    ? createDocumentTools({ root: options.root, ...(options.pdf ? { pdf: options.pdf } : {}) })
     : null;
   const localTime = (options.enableLocalTimeTools || allOpen) && options.localTimeStore && allowed({ id: 'calendar_list', sideEffect: 'read' })
     ? createLocalTimeTools({ store: options.localTimeStore })
