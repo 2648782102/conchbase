@@ -21,6 +21,8 @@ export interface CalendarEvent {
   readonly location: string;
   readonly recurrence: string;
   readonly status: 'scheduled' | 'cancelled';
+  /** When the Runtime announced this item, or null. */
+  readonly firedAt: string | null;
   readonly revision: number;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -39,6 +41,7 @@ export interface Reminder {
   readonly dueAt: string;
   readonly note: string;
   readonly status: 'active' | 'snoozed' | 'completed';
+  readonly firedAt: string | null;
   readonly revision: number;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -63,6 +66,8 @@ export interface LocalTimeStore {
   snoozeReminder(id: string, dueAt: string, now: string): Reminder;
   completeReminder(id: string, now: string): Reminder;
   deleteReminder(id: string, reason: string, now: string): boolean;
+  /** Marks a due item as announced, so a later tick does not repeat it. */
+  markFired(kind: 'calendar' | 'reminder', id: string, at: string): void;
 }
 
 export function migrateLocalTimeSchema(database: DatabaseSync): void {
@@ -102,30 +107,43 @@ export function migrateLocalTimeSchema(database: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS local_calendar_events_start ON local_calendar_events (start_at);
     CREATE INDEX IF NOT EXISTS local_reminders_due ON local_reminders (due_at);
   `);
+  // Older files predate the "already announced" columns; add them in place.
+  for (const [table, column] of [
+    ['local_calendar_events', 'fired_at'],
+    ['local_reminders', 'fired_at'],
+  ] as const) {
+    const columns = database.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[];
+    if (columns.length > 0 && !columns.some((item) => item.name === column)) {
+      database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+    }
+  }
 }
 
 interface EventRow {
   id: string; title: string; start_at: string; end_at: string; note: string; location: string;
-  recurrence: string; status: CalendarEvent['status']; revision: number; created_at: string; updated_at: string;
+  recurrence: string; status: CalendarEvent['status']; revision: number; fired_at?: string | null;
+  created_at: string; updated_at: string;
 }
 
 interface ReminderRow {
   id: string; title: string; due_at: string; note: string; status: Reminder['status'];
-  revision: number; created_at: string; updated_at: string;
+  revision: number; fired_at?: string | null; created_at: string; updated_at: string;
 }
 
 function toEvent(row: EventRow): CalendarEvent {
   return Object.freeze({
     id: row.id, title: row.title, startAt: row.start_at, endAt: row.end_at,
     note: row.note, location: row.location, recurrence: row.recurrence,
-    status: row.status, revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at,
+    status: row.status, revision: row.revision, firedAt: row.fired_at ?? null,
+    createdAt: row.created_at, updatedAt: row.updated_at,
   });
 }
 
 function toReminder(row: ReminderRow): Reminder {
   return Object.freeze({
     id: row.id, title: row.title, dueAt: row.due_at, note: row.note, status: row.status,
-    revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at,
+    revision: row.revision, firedAt: row.fired_at ?? null,
+    createdAt: row.created_at, updatedAt: row.updated_at,
   });
 }
 
@@ -255,6 +273,11 @@ export class SqliteLocalTimeStore implements LocalTimeStore {
     this.database.prepare("UPDATE local_reminders SET status = 'completed', revision = revision + 1, updated_at = ? WHERE id = ?")
       .run(now, id);
     return this.getReminder(id)!;
+  }
+
+  markFired(kind: 'calendar' | 'reminder', id: string, at: string): void {
+    const table = kind === 'calendar' ? 'local_calendar_events' : 'local_reminders';
+    this.database.prepare(`UPDATE ${table} SET fired_at = ? WHERE id = ?`).run(at, id);
   }
 
   deleteReminder(id: string, reason: string, now: string): boolean {

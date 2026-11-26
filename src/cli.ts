@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { loadRuntimeConfig } from './config/runtime-config.js';
 import { createApp } from './http/create-app.js';
@@ -22,6 +23,7 @@ import { AgentChatService, BOSS_AGENT_ID } from './runtime/agent-chat.js';
 import { createOpenAiCompatibleMemoryReviewer } from './runtime/memory-review.js';
 import { AgentChatMemory, createOpenAiCompatibleMemoryProposer } from './runtime/agent-chat-memory.js';
 import { createScheduleRunner } from './runtime/schedule-runner.js';
+import { createLocalTimeDueRunner } from './runtime/local-time-due.js';
 import { createOpenAiCompatibleSummarizer } from './runtime/context-summary.js';
 import { createAutomaticBackup } from './runtime/automatic-backup.js';
 import { assertSupportedNode } from './runtime/node-version.js';
@@ -376,6 +378,30 @@ async function main(argv: readonly string[]): Promise<void> {
       taskService: service,
     });
     scheduleRunner.start();
+    /*
+     * Reminders and calendar events need a clock too. Without this loop a stored
+     * due time is only a note; the Runtime never speaks. Each tick announces at
+     * most once per item and leaves a failed announcement unfired for retry.
+     */
+    const localTimeDue = config.enableLocalTimeTools
+      ? createLocalTimeDueRunner({
+        store: sharedStore.localTime,
+        notify: async (body) => {
+          const listed = await agentChat.listConversations(50);
+          const conversationId = listed.conversations.find((conversation) => conversation.agentId === BOSS_AGENT_ID)?.id;
+          if (!conversationId) return;
+          agentChat.announceBossNotice({
+            conversationId,
+            body,
+            idempotencyKey: `local-time:${createHash('sha256').update(body).digest('hex').slice(0, 16)}`,
+          });
+        },
+      })
+      : null;
+    const dueTimer = localTimeDue
+      ? setInterval(() => { void localTimeDue.runOnce(); }, 30_000)
+      : null;
+    dueTimer?.unref?.();
     for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       process.once(signal, () => {
         void (async () => {
@@ -383,6 +409,7 @@ async function main(argv: readonly string[]): Promise<void> {
           // mid-backup would otherwise leave a half-written file behind.
           await automaticBackup?.stop();
           scheduleRunner.stop();
+          if (dueTimer) clearInterval(dueTimer);
           convergence.stop();
           // SSE streams can hold the listener open, and a tool call can be
           // mid-flight. Both are bounded so a stuck client cannot turn a stop
