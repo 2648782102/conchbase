@@ -211,6 +211,7 @@ async function main(argv: readonly string[]): Promise<void> {
     const sharedStore = new SqliteTaskStore(config.databasePath);
     const toolRuntime = await createToolRuntime({
       root: config.workspaceRoot,
+      ...(config.permissionLevel ? { permissionLevel: config.permissionLevel } : {}),
       ...(config.mcpConfigPath ? { mcpConfigPath: config.mcpConfigPath } : {}),
   ...(config.skillsDirectory ? { skillsDirectory: config.skillsDirectory } : {}),
   ...(config.pluginsDirectory ? { pluginsDirectory: config.pluginsDirectory } : {}),
@@ -422,6 +423,7 @@ async function main(argv: readonly string[]): Promise<void> {
   const sharedStore = new SqliteTaskStore(config.databasePath);
   const toolRuntime = await createToolRuntime({
     root: config.workspaceRoot,
+    ...(config.permissionLevel ? { permissionLevel: config.permissionLevel } : {}),
     ...(config.mcpConfigPath ? { mcpConfigPath: config.mcpConfigPath } : {}),
   ...(config.skillsDirectory ? { skillsDirectory: config.skillsDirectory } : {}),
   ...(config.pluginsDirectory ? { pluginsDirectory: config.pluginsDirectory } : {}),

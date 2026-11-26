@@ -260,6 +260,14 @@ boundary or the Agent's grant list.
 | developer | `diff_apply`, `test_run`, `repo_search` (opt-in with `CONCHBASE_ENABLE_DEVELOPER_TOOLS=1`) | write/read |
 | device | `system_info`, `notify`, `clipboard_read`, `clipboard_write` (opt-in with `CONCHBASE_ENABLE_DEVICE_TOOLS=1`) | read/write |
 
+Registration is separate from permission. The operator's `permissionLevel`
+decides which tool families are even visible: `strict` exposes read-only local
+tools, `standard` adds ordinary writes and adapter-backed device/local tools,
+and `trusted` opens every family (still subject to prerequisites such as a
+configured search URL or a store). Visibility never replaces approval: the
+policy kernel still decides `allow`/`approve`/`deny`, and Agent grants still
+narrow the visible set.
+
 The additive `GET /v1/tool-catalog` publishes id, family, version, side effect,
 and grant requirement without exposing credentials, arguments, or prompts. It
 does not change `GET /v1/runtime.capabilities`, which remains a compatibility

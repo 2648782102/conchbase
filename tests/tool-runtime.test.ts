@@ -55,7 +55,7 @@ test('web_extract is exposed only when HTTP tools are enabled', async () => {
     assert.equal(readIds.includes('web_extract'), false);
     await readOnly.close();
 
-    const withHttp = await createToolRuntime({ root: directory, enableHttp: true });
+    const withHttp = await createToolRuntime({ root: directory, permissionLevel: 'trusted', enableHttp: true });
     const httpIds = withHttp.tools.list().map((tool) => tool.id);
     assert.ok(httpIds.includes('http_fetch'));
     assert.ok(httpIds.includes('web_extract'));
@@ -74,6 +74,7 @@ test('web_search is exposed only with a configured search backend', async () => 
 
     const withSearch = await createToolRuntime({
       root: directory,
+      permissionLevel: 'trusted',
       enableHttp: true,
       enableSearchTools: true,
       searchUrl: 'http://127.0.0.1:4319/search?q={query}',
