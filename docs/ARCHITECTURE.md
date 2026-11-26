@@ -264,7 +264,14 @@ Registration is separate from permission. The operator's `permissionLevel`
 decides which tool families are even visible: `strict` exposes read-only local
 tools, `standard` adds ordinary writes and adapter-backed device/local tools,
 and `trusted` opens every family (still subject to prerequisites such as a
-configured search URL or a store). Visibility never replaces approval: the
+configured search URL or a store).
+
+`conchbase diagnose` prints one `tools` check that names the active level, how
+many built-in tools are visible, and which ones are still hidden plus the level
+that would expose them. The inventory lives in `tool-inventory.ts` and is
+guarded by a test that compares it with a fully enabled Runtime, so the report
+cannot silently drift from what the process actually registers.
+ Visibility never replaces approval: the
 policy kernel still decides `allow`/`approve`/`deny`, and Agent grants still
 narrow the visible set.
 

@@ -7,6 +7,8 @@ import { accessSync, constants, existsSync, mkdirSync, statSync, unlinkSync, wri
 import { createConnection } from 'node:net';
 import path from 'node:path';
 import { checkNodeVersion } from './node-version.js';
+import { toolVisibleAtLevel, minimumLevelForTool, type PermissionLevel } from '../kernel/policy.js';
+import { TOOL_INVENTORY } from './tool-inventory.js';
 import {
   isSupportedProvider,
   resolveProviderEndpoint,
@@ -30,6 +32,8 @@ export interface DiagnosticContext {
   readonly magpieBaseUrl: string;
   readonly providerEndpoints?: Readonly<Record<string, { readonly baseUrl: string; readonly appKey?: string }>>;
   readonly consolePort: number;
+  /** Operator permission level used to explain tool visibility. */
+  readonly permissionLevel?: PermissionLevel;
   /** 'free' | 'busy' */
   readonly checkPort: (host: string, port: number) => Promise<'free' | 'busy'>;
   /** 'reachable' | 'unreachable' */
@@ -172,6 +176,19 @@ export async function buildDiagnosticChecks(context: DiagnosticContext): Promise
       : `unreachable provider endpoint(s): ${unreachableProviders.join(', ')}.`,
   });
 
+  const level = context.permissionLevel ?? 'standard';
+  const visible = TOOL_INVENTORY.filter((entry) => toolVisibleAtLevel(level, { id: entry.id, sideEffect: entry.sideEffect }));
+  const hidden = TOOL_INVENTORY.filter((entry) => !toolVisibleAtLevel(level, { id: entry.id, sideEffect: entry.sideEffect }));
+  checks.push({
+    id: 'tools',
+    status: 'ok',
+    detail: hidden.length === 0
+      ? `permissionLevel=${level}; all ${TOOL_INVENTORY.length} built-in tools are visible (prerequisites still apply).`
+      : `permissionLevel=${level}; ${visible.length} visible, ${hidden.length} hidden by permission `
+        + `(raise to ${[...new Set(hidden.map((entry) => minimumLevelForTool({ id: entry.id, sideEffect: entry.sideEffect })))].join('/')}): `
+        + `${hidden.map((entry) => entry.id).join(', ')}.`,
+  });
+
   const consoleUrl = `http://127.0.0.1:${context.consolePort}/`;
   const consoleState = await context.checkHttp(consoleUrl);
   checks.push({
@@ -235,6 +252,7 @@ export function defaultDiagnosticContext(config: {
 
 /** Runs the checks, prints a report, and returns a process exit code. */
 export async function runDiagnostics(config: {
+  permissionLevel?: PermissionLevel;
   databasePath: string;
   workspaceRoot: string;
   port: number;
@@ -242,7 +260,10 @@ export async function runDiagnostics(config: {
   magpieBaseUrl: string;
   providerEndpoints?: Readonly<Record<string, { readonly baseUrl: string; readonly appKey?: string }>>;
 }): Promise<number> {
-  const checks = await buildDiagnosticChecks(defaultDiagnosticContext(config));
+  const checks = await buildDiagnosticChecks({
+    ...defaultDiagnosticContext(config),
+    ...(config.permissionLevel ? { permissionLevel: config.permissionLevel } : {}),
+  });
   process.stdout.write(formatDiagnostics(checks));
   return checks.some((check) => check.status === 'fail') ? 1 : 0;
 }
