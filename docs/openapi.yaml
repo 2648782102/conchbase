@@ -3122,6 +3122,17 @@ components:
           minimum: 1
         output:
           type: [string, 'null']
+        usage:
+          type: object
+          additionalProperties: false
+          description: Present only when the provider reported token usage for this attempt.
+          properties:
+            inputTokens:
+              type: integer
+            outputTokens:
+              type: integer
+            modelDurationMs:
+              type: integer
         partialOutput:
           type: [string, 'null']
         error:

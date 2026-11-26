@@ -60,6 +60,23 @@ interface ChatCompletionResponse {
   }[];
 }
 
+interface RawUsage {
+  readonly prompt_tokens?: unknown;
+  readonly completion_tokens?: unknown;
+  readonly total_tokens?: unknown;
+}
+
+/** Reads usage only when both counts are non-negative integers. */
+function parseUsage(payload: unknown): { inputTokens: number; outputTokens: number } | undefined {
+  const usage = (payload as { usage?: RawUsage } | null)?.usage;
+  if (!usage) return undefined;
+  const input = usage.prompt_tokens;
+  const output = usage.completion_tokens;
+  if (typeof input !== 'number' || typeof output !== 'number') return undefined;
+  if (!Number.isInteger(input) || !Number.isInteger(output) || input < 0 || output < 0) return undefined;
+  return { inputTokens: input, outputTokens: output };
+}
+
 interface ChatCompletionChunk {
   readonly choices?: readonly {
     readonly delta?: {
@@ -415,6 +432,7 @@ export class OpenAiChatCompletionsProvider implements StructuredModelAdapter, St
       const toolCalls: { id: string; name: string; arguments: string }[] = [];
       let deltaCount = 0;
       let sawDone = false;
+      let usage: { inputTokens: number; outputTokens: number } | undefined;
 
       const processLine = (line: string): void => {
       const trimmed = line.trim();
@@ -433,6 +451,8 @@ export class OpenAiChatCompletionsProvider implements StructuredModelAdapter, St
       } catch {
         throw new ModelProviderError('Model provider returned invalid stream JSON.');
       }
+      // Providers send usage on the last chunk; keep the latest valid one.
+      usage = parseUsage(payload) ?? usage;
       const choice = (payload as ChatCompletionChunk | null)?.choices?.[0];
       const delta = choice?.delta;
       if (delta?.tool_calls !== undefined) {
@@ -539,7 +559,7 @@ export class OpenAiChatCompletionsProvider implements StructuredModelAdapter, St
         if (attempt === 0) continue;
         throw new ModelProviderError('Model provider returned an empty completion.');
       }
-      return Object.freeze({ kind: 'final', output });
+      return Object.freeze({ kind: 'final', output, ...(usage ? { usage } : {}) });
     }
     throw new ModelProviderError('Model provider returned an empty completion.');
   }

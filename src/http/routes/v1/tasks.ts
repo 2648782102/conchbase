@@ -56,6 +56,9 @@ function toTaskResponse(task: {
   readonly agentRevisionId?: string;
   readonly providerId?: string;
   readonly modelId?: string;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly modelDurationMs?: number;
 }) {
   return {
     id: task.id,
@@ -71,6 +74,20 @@ function toTaskResponse(task: {
     ...(task.agentRevisionId ? { agentRevisionId: task.agentRevisionId } : {}),
     ...(task.providerId ? { providerId: task.providerId } : {}),
     ...(task.modelId ? { modelId: task.modelId } : {}),
+    /*
+     * Usage appears only when the provider reported it. Publishing zeros for an
+     * unreported call would make a cost report look authoritative when it is
+     * not.
+     */
+    ...(task.inputTokens === undefined && task.outputTokens === undefined && task.modelDurationMs === undefined
+      ? {}
+      : {
+        usage: {
+          ...(task.inputTokens === undefined ? {} : { inputTokens: task.inputTokens }),
+          ...(task.outputTokens === undefined ? {} : { outputTokens: task.outputTokens }),
+          ...(task.modelDurationMs === undefined ? {} : { modelDurationMs: task.modelDurationMs }),
+        },
+      }),
   };
 }
 

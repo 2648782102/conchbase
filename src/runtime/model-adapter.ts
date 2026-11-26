@@ -29,8 +29,19 @@ export type ProviderModelTurn =
   | { readonly kind: 'final'; readonly output: string }
   | ProviderToolCallObservationTurn;
 
+/**
+ * Token usage as reported by the provider.
+ *
+ * Absent means the provider did not report it — never zero. A zero would make a
+ * cost report confidently wrong, so the type distinguishes the two.
+ */
+export interface ProviderUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+}
+
 export type StreamingModelTurn =
-  | { readonly kind: 'final'; readonly output: string }
+  | { readonly kind: 'final'; readonly output: string; readonly usage?: ProviderUsage }
   | { readonly kind: 'tool_calls'; readonly content: string; readonly calls: readonly ProviderToolCall[] }
   | ProviderToolCallObservationTurn;
 

@@ -261,6 +261,13 @@ boundary or the Agent's grant list.
 | developer | `diff_apply`, `test_run`, `repo_search` (opt-in with `CONCHBASE_ENABLE_DEVELOPER_TOOLS=1`) | write/read |
 | device | `system_info`, `notify`, `clipboard_read`, `clipboard_write` (opt-in with `CONCHBASE_ENABLE_DEVICE_TOOLS=1`) | read/write |
 
+Token usage is taken from the provider response, never estimated. When a
+provider omits `usage`, the task keeps no numbers instead of publishing zeros.
+Each model call records `agent_loop.provider_usage` (input tokens, output
+tokens, duration) and adds to the attempt totals; `GET /v1/tasks` exposes them
+under `usage` only when present. Cost is deliberately not computed here: prices
+are per model and change, so an operator maps tokens to money.
+
 Registration is separate from permission. The operator's `permissionLevel`
 decides which tool families are even visible: `strict` exposes read-only local
 tools, `standard` adds ordinary writes and adapter-backed device/local tools,

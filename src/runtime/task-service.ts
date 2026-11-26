@@ -1431,6 +1431,7 @@ export class TaskService {
          * by `turnSignal`, so the run's deadline still holds and a retry cannot
          * outlive it.
          */
+        const turnStartedAt = Date.now();
         const retried = await withProviderRetry(
           () => provider.streamTurn({
             taskId: task.id,
@@ -1478,6 +1479,25 @@ export class TaskService {
           },
         );
         turn = retried.value;
+        /*
+         * Usage and duration are recorded per model call, not only per task.
+         * A task can call the model several times; one aggregate number would
+         * hide which turn got expensive.
+         */
+        const durationMs = Date.now() - turnStartedAt;
+        const turnUsage = 'usage' in turn ? turn.usage : undefined;
+        if (turnUsage) {
+          this.store.recordTaskUsage(task.id, {
+            inputTokens: turnUsage.inputTokens,
+            outputTokens: turnUsage.outputTokens,
+            durationMs,
+          });
+        }
+        this.recordLoopEvent(task, 'agent_loop.provider_usage', 'running', {
+          iteration,
+          durationMs,
+          ...(turnUsage ? { inputTokens: turnUsage.inputTokens, outputTokens: turnUsage.outputTokens } : {}),
+        });
         if (retried.recovered.length > 0) {
           this.recordLoopEvent(task, 'agent_loop.provider_recovered', 'running', {
             iteration,
@@ -1818,6 +1838,7 @@ export class TaskService {
       if (!signal.aborted) timedOut = true;
     }, { once: true });
     let turn: Awaited<ReturnType<typeof provider.streamTurn>>;
+    let singleTurnStartedAt = 0;
     /*
      * The single-turn path needs the same two protections as the loop.
      *
@@ -1850,6 +1871,7 @@ export class TaskService {
       ? fitted.messages
       : Object.freeze([...fitted.messages, summaryMessage(summary)]);
     try {
+      singleTurnStartedAt = Date.now();
       const retried = await withProviderRetry(
         () => provider.streamTurn({
           taskId: task.id,
@@ -1883,6 +1905,24 @@ export class TaskService {
         },
       );
       turn = retried.value;
+      // The single-turn path reports usage too; otherwise a plain task is the
+      // one request shape with no cost visibility.
+      {
+        const durationMs = Date.now() - singleTurnStartedAt;
+        const singleUsage = 'usage' in turn ? turn.usage : undefined;
+        if (singleUsage) {
+          this.store.recordTaskUsage(task.id, {
+            inputTokens: singleUsage.inputTokens,
+            outputTokens: singleUsage.outputTokens,
+            durationMs,
+          });
+        }
+        this.recordLoopEvent(task, 'agent_loop.provider_usage', 'running', {
+          iteration: 0,
+          durationMs,
+          ...(singleUsage ? { inputTokens: singleUsage.inputTokens, outputTokens: singleUsage.outputTokens } : {}),
+        });
+      }
       if (retried.recovered.length > 0) {
         this.store.recordEvent(task.id, {
           ...this.eventInput(task, 'agent_loop.provider_recovered', 'running', task.attempt),
