@@ -16,7 +16,9 @@ export interface LocalDraft {
   readonly recipient: string;
   readonly subject: string;
   readonly body: string;
-  readonly status: 'draft' | 'discarded';
+  readonly status: 'draft' | 'sent' | 'discarded';
+  /** Adapter-assigned id once sent, or null. */
+  readonly sentMessageId: string | null;
   readonly revision: number;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -35,6 +37,7 @@ export interface DraftStore {
   listDrafts(): readonly LocalDraft[];
   updateDraft(id: string, expectedRevision: number, patch: Partial<Pick<DraftInput, 'recipient' | 'subject' | 'body'>>, now: string): LocalDraft;
   discardDraft(id: string, reason: string, now: string): boolean;
+  markSent(id: string, messageId: string, now: string): LocalDraft;
 }
 
 export function migrateDraftSchema(database: DatabaseSync): void {
@@ -45,7 +48,8 @@ export function migrateDraftSchema(database: DatabaseSync): void {
       recipient TEXT NOT NULL,
       subject TEXT NOT NULL,
       body TEXT NOT NULL,
-      status TEXT NOT NULL CHECK (status IN ('draft', 'discarded')),
+      status TEXT NOT NULL CHECK (status IN ('draft', 'sent', 'discarded')),
+      sent_message_id TEXT,
       revision INTEGER NOT NULL,
       idempotency_key TEXT NOT NULL UNIQUE,
       created_at TEXT NOT NULL,
@@ -59,17 +63,21 @@ export function migrateDraftSchema(database: DatabaseSync): void {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS local_drafts_status ON local_drafts (status, updated_at);
   `);
+  const columns = database.prepare('PRAGMA table_info(local_drafts)').all() as unknown as { name: string }[];
+  if (columns.length > 0 && !columns.some((item) => item.name === 'sent_message_id')) {
+    database.exec('ALTER TABLE local_drafts ADD COLUMN sent_message_id TEXT');
+  }
 }
 
 interface DraftRow {
   id: string; channel: LocalDraft['channel']; recipient: string; subject: string; body: string;
-  status: LocalDraft['status']; revision: number; created_at: string; updated_at: string;
+  status: LocalDraft['status']; revision: number; sent_message_id?: string | null; created_at: string; updated_at: string;
 }
 
 function toDraft(row: DraftRow): LocalDraft {
   return Object.freeze({
     id: row.id, channel: row.channel, recipient: row.recipient, subject: row.subject,
-    body: row.body, status: row.status, revision: row.revision,
+    body: row.body, status: row.status, revision: row.revision, sentMessageId: row.sent_message_id ?? null,
     createdAt: row.created_at, updatedAt: row.updated_at,
   });
 }
@@ -119,6 +127,12 @@ export class SqliteDraftStore implements DraftStore {
   listDrafts(): readonly LocalDraft[] {
     const rows = this.database.prepare('SELECT * FROM local_drafts ORDER BY updated_at DESC').all() as unknown as DraftRow[];
     return Object.freeze(rows.map(toDraft));
+  }
+
+  markSent(id: string, messageId: string, now: string): LocalDraft {
+    this.database.prepare("UPDATE local_drafts SET status = 'sent', sent_message_id = ?, revision = revision + 1, updated_at = ? WHERE id = ?")
+      .run(messageId.slice(0, 200), now, id);
+    return this.getDraft(id)!;
   }
 
   updateDraft(id: string, expectedRevision: number, patch: Partial<Pick<DraftInput, 'recipient' | 'subject' | 'body'>>, now: string): LocalDraft {

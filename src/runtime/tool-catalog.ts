@@ -74,6 +74,8 @@ const FAMILIES: Readonly<Record<string, ToolFamily>> = Object.freeze({
   message_draft_update: 'local-drafts',
   message_draft_list: 'local-drafts',
   message_draft_delete: 'local-drafts',
+  mail_send: 'local-drafts',
+  message_send: 'local-drafts',
   memory_list: 'personal-knowledge',
   memory_propose: 'personal-knowledge',
   memory_retract: 'personal-knowledge',

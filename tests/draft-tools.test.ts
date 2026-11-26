@@ -25,13 +25,13 @@ test('draft tools advertise eight strict read/write tools', () => {
   try {
     const ids = provider.list().map((tool) => tool.id);
     assert.deepEqual(ids, [
-      'mail_draft_create', 'mail_draft_update', 'mail_draft_list', 'mail_draft_delete',
-      'message_draft_create', 'message_draft_update', 'message_draft_list', 'message_draft_delete',
+      'mail_draft_create', 'mail_draft_update', 'mail_draft_list', 'mail_draft_delete', 'mail_send',
+      'message_draft_create', 'message_draft_update', 'message_draft_list', 'message_draft_delete', 'message_send',
     ]);
     for (const tool of provider.list()) {
       assert.equal(tool.version, 1);
       assert.equal((tool.parameters as { additionalProperties?: unknown }).additionalProperties, false);
-      assert.equal(tool.sideEffect, tool.id.endsWith('list') ? 'read' : 'write');
+      assert.equal(tool.sideEffect, tool.id.endsWith('list') ? 'read' : tool.id.endsWith('_send') ? 'external' : 'write');
     }
   } finally { cleanup(); }
 });

@@ -53,6 +53,7 @@ function knowledgePreview(input: { readonly toolName: string; readonly arguments
 }
 
 const DRAFT_TOOLS = new Set([
+  'mail_send', 'message_send',
   'mail_draft_create', 'mail_draft_update', 'mail_draft_delete',
   'message_draft_create', 'message_draft_update', 'message_draft_delete',
 ]);

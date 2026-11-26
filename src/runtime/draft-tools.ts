@@ -10,9 +10,23 @@ import {
 } from './tool-provider.js';
 import { withToolStatus } from './tool-result.js';
 
+export type OutgoingDraft = {
+  readonly channel: 'mail' | 'message';
+  readonly recipient: string;
+  readonly subject: string;
+  readonly body: string;
+};
+
+/** Either a bare function or an object with `send`; both mean the same thing. */
+export type DraftSender =
+  | ((draft: OutgoingDraft) => Promise<{ readonly messageId: string }>)
+  | { send(draft: OutgoingDraft): Promise<{ readonly messageId: string }> };
+
 export interface DraftToolsOptions {
   readonly store: DraftStore;
   readonly now?: () => string;
+  /** Absent by default: sending then fails closed. */
+  readonly send?: DraftSender;
 }
 
 const STR = { type: 'string' } as const;
@@ -27,7 +41,7 @@ function definition(id: string, required: readonly string[], optional: readonly 
     id,
     version: 1,
     description: `Create or manage a local ${id.startsWith('mail') ? 'mail' : 'message'} draft. Nothing is sent.`,
-    sideEffect: id.endsWith('list') ? 'read' : 'write',
+    sideEffect: id.endsWith('list') ? 'read' : id.endsWith('_send') ? 'external' : 'write',
     parameters: Object.freeze({
       type: 'object',
       properties: shape,
@@ -42,10 +56,12 @@ const definitions: readonly ToolDefinition[] = Object.freeze([
   definition('mail_draft_update', ['id', 'expectedRevision'], ['recipient', 'subject', 'body']),
   definition('mail_draft_list', []),
   definition('mail_draft_delete', ['id', 'confirm'], ['reason']),
+  definition('mail_send', ['id', 'confirm']),
   definition('message_draft_create', ['recipient', 'body', 'idempotencyKey']),
   definition('message_draft_update', ['id', 'expectedRevision'], ['recipient', 'body']),
   definition('message_draft_list', []),
   definition('message_draft_delete', ['id', 'confirm'], ['reason']),
+  definition('message_send', ['id', 'confirm']),
 ]);
 
 function optional(args: ToolArguments, key: string): string | undefined {
@@ -67,9 +83,41 @@ function result(toolId: string, facts: Record<string, string | number | boolean>
 export function createDraftTools(options: DraftToolsOptions): ToolProvider {
   const now = options.now ?? (() => new Date().toISOString());
   const store = options.store;
+  const sender = options.send;
+
+  async function sendDraft(toolId: string, args: ToolArguments): Promise<ToolExecutionResult> {
+    if (args.confirm !== 'SEND') {
+      throw new ToolRejectedError('confirmation_required', `${toolId} requires confirm: "SEND".`);
+    }
+    if (!sender) throw new ToolRejectedError('unavailable', 'no send adapter is configured.');
+    const id = requiredString(args, 'id');
+    const draft = store.getDraft(id);
+    if (!draft || draft.status === 'discarded') throw new ToolRejectedError('not_found');
+    if (draft.status === 'sent') {
+      return result(toolId, { id, alreadySent: true, messageId: draft.sentMessageId ?? '' }, `Draft ${id} was already sent.`);
+    }
+    let messageId: string;
+    try {
+      const deliver = typeof sender === 'function' ? sender : sender.send;
+      ({ messageId } = await deliver({
+        channel: draft.channel, recipient: draft.recipient, subject: draft.subject, body: draft.body,
+      }));
+    } catch (cause) {
+      // Only the adapter's failure is "unchanged"; a later store error must not
+      // be reported as a failed send, or the draft could be retried after it
+      // actually went out.
+      if (cause instanceof ToolRejectedError) throw cause;
+      throw new ToolRejectedError('unavailable', 'the send adapter failed; the draft is unchanged.');
+    }
+    const sent = store.markSent(id, messageId, now());
+    return result(toolId, { id: sent.id, revision: sent.revision, messageId }, `Sent ${draft.channel} draft to ${draft.recipient}.`);
+  }
 
   async function invoke(toolId: string, args: ToolArguments): Promise<ToolExecutionResult> {
     const mail = toolId.startsWith('mail');
+    if (toolId === 'mail_send' || toolId === 'message_send') {
+      return sendDraft(toolId, args);
+    }
     const action = toolId.endsWith('create') ? 'create'
       : toolId.endsWith('update') ? 'update'
         : toolId.endsWith('list') ? 'list' : 'delete';

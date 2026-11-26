@@ -31,9 +31,11 @@ test('tool catalog lists id family version side effect and grant requirement', (
     provider('document_read'),
     provider('document_info'),
     provider('archive_list'),
+    provider('mail_send', 'external'),
+    provider('message_send', 'external'),
   ]));
   assert.equal(catalog.version, 7);
-  assert.equal(catalog.tools.length, 9);
+  assert.equal(catalog.tools.length, 11);
   assert.deepEqual(catalog.tools.find((tool) => tool.id === 'web_search'), {
     id: 'web_search',
     family: 'search',

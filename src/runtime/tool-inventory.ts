@@ -62,6 +62,8 @@ export const TOOL_INVENTORY: readonly InventoryTool[] = Object.freeze([
   tool('message_draft_update', 'local-drafts', 'write', 'draft-store'),
   tool('message_draft_list', 'local-drafts', 'read', 'draft-store'),
   tool('message_draft_delete', 'local-drafts', 'write', 'draft-store'),
+  tool('mail_send', 'local-drafts', 'external', 'draft-store'),
+  tool('message_send', 'local-drafts', 'external', 'draft-store'),
 
   tool('memory_list', 'personal-knowledge', 'read', 'memory-store'),
   tool('memory_propose', 'personal-knowledge', 'write', 'memory-store'),

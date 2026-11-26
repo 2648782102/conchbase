@@ -12,7 +12,7 @@ import { createDocumentTools } from './document-tools.js';
 import type { PdfExtractor } from './pdf-text.js';
 import { createLocalTimeTools } from './local-time-tools.js';
 import type { LocalTimeStore } from './local-time-store.js';
-import { createDraftTools } from './draft-tools.js';
+import { createDraftTools, type DraftSender } from './draft-tools.js';
 import type { DraftStore } from './draft-store.js';
 import { createKnowledgeTools } from './knowledge-tools.js';
 import { createDeveloperTools, type TestCommandPolicy } from './developer-tools.js';
@@ -64,6 +64,7 @@ export async function createToolRuntime(options: {
   readonly localTimeStore?: LocalTimeStore;
   readonly enableLocalDraftsTools?: boolean;
   readonly draftStore?: DraftStore;
+  readonly draftSender?: DraftSender;
   readonly enableKnowledgeTools?: boolean;
   readonly memoryStore?: AgentMemoryStore;
   readonly organizationSnapshot?: () => OrganizationSnapshot;
@@ -94,7 +95,10 @@ export async function createToolRuntime(options: {
     ? createLocalTimeTools({ store: options.localTimeStore })
     : null;
   const drafts = (options.enableLocalDraftsTools || allOpen) && options.draftStore && allowed({ id: 'mail_draft_list', sideEffect: 'read' })
-    ? createDraftTools({ store: options.draftStore })
+    ? createDraftTools({
+      store: options.draftStore,
+      ...(options.draftSender ? { send: options.draftSender } : {}),
+    })
     : null;
   const knowledge = (options.enableKnowledgeTools || allOpen) && options.memoryStore && options.organizationSnapshot && allowed({ id: 'memory_list', sideEffect: 'read' })
     ? createKnowledgeTools({ memory: options.memoryStore, organization: options.organizationSnapshot })
