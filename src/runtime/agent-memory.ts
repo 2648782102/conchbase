@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { containsSecretLike } from './secret-filter.js';
+import { cosineSimilarity, embedText } from './memory-embedding.js';
 
 export const AGENT_MEMORY_VERSION = 1;
 
@@ -51,6 +52,8 @@ export interface AgentMemoryEntry {
    */
   readonly reviewedBy: MemoryReviewOutcome;
   readonly createdAt: string;
+  /** Lazily computed recall vector; never persisted. */
+  readonly embedding?: Float64Array;
 }
 
 export interface AgentMemoryInput {
@@ -199,22 +202,21 @@ const TYPE_RANK: Record<MemoryType, number> = {
  * handful of long titles cannot crowd out the conversation itself.
  */
 /**
- * Cheap, explainable relevance.
+ * Recall score for one memory against this turn.
  *
- * A real embedding index would rank better, but it also needs a model call on
- * every turn. Bounded keyword overlap gets the common case right — the user
- * asks about a project by name — and, unlike recency alone, it cannot bury the
- * one fact that matters behind twelve newer ones.
+ * Vector similarity over local character n-grams (see `memory-embedding.ts`)
+ * plus an exact-term bonus. The bonus keeps a named project or key ranked first
+ * — the case keyword matching got right — while the vector handles paraphrase
+ * and Chinese text that exact matching misses.
  */
-function relevance(entry: AgentMemoryEntry, query: string): number {
+function relevance(entry: AgentMemoryEntry, query: string, queryVector: Float64Array): number {
+  if (query.trim().length === 0) return 0;
+  const entryVector = entry.embedding ?? embedText(`${entry.title} ${entry.body} ${entry.key}`);
+  const similarity = cosineSimilarity(queryVector, entryVector);
   const terms = query.toLowerCase().split(/[^\p{L}\p{N}_-]+/u).filter((term) => term.length >= 2);
-  if (terms.length === 0) return 0;
   const haystack = `${entry.title} ${entry.body} ${entry.key} ${entry.scopeId}`.toLowerCase();
-  let score = 0;
-  for (const term of new Set(terms)) {
-    if (haystack.includes(term)) score += 1;
-  }
-  return score;
+  const exact = terms.filter((term) => haystack.includes(term)).length;
+  return similarity + exact * 0.05;
 }
 
 export function renderMemoryIndex(
@@ -224,7 +226,8 @@ export function renderMemoryIndex(
   query = '',
 ): string {
   if (entries.length === 0) return '';
-  const scored = entries.map((entry) => ({ entry, score: relevance(entry, query) }));
+  const queryVector = embedText(query);
+  const scored = entries.map((entry) => ({ entry, score: relevance(entry, query, queryVector) }));
   const ranked = scored.sort((a, b) => {
     // When the turn names something, matching memories come first; type and
     // recency only break ties. With no query this is the previous behaviour.

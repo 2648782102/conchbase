@@ -316,8 +316,17 @@ test('the raised ceiling is still a ceiling', async () => {
   const service = await loopWithBudget(4, null);
   try {
     const task = await service.waitForTask(service.store.listTasks()[0]!.id);
-    assert.equal(task.state, 'failed');
-    assert.match(task.error ?? '', /exceeded 4 iterations/);
+    /*
+     * A model that never finishes now yields and resumes a bounded number of
+     * times instead of failing on the first budget boundary, so the observable
+     * state at the boundary is `interrupted` with a checkpoint. What must not
+     * change is that it eventually stops: the continuation cap turns the last
+     * one into a failure, or the run stays interrupted and resumable — never a
+     * silent `succeeded`.
+     */
+    assert.ok(['interrupted', 'failed'].includes(task.state), `unexpected ${task.state}`);
+    const events = service.store.listTaskEvents(task.id).map((event) => event.data.kind);
+    assert.ok(events.includes('slice_yield'), 'the budget boundary is recorded as a yield');
   } finally {
     await service.stop();
   }

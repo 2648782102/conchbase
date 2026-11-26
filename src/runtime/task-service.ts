@@ -163,6 +163,13 @@ const DEFAULT_LOOP_BUDGET: LoopBudget = Object.freeze({
   deadlineMs: 120_000,
 });
 
+/**
+ * How many times one task may yield its turn budget and resume from a
+ * checkpoint before the Runtime stops and reports it. Bounds a model that would
+ * otherwise loop forever, while letting a genuinely long job finish.
+ */
+const MAX_TASK_CONTINUATIONS = 8;
+
 const DEFAULT_MAX_CONCURRENT_TASKS = 4;
 
 interface LoopContinuationCheckpoint {
@@ -273,6 +280,8 @@ export class TaskService {
   private readonly catalog: ModelCatalogClient;
   private readonly loopOptions: AgentLoopOptions;
   private readonly effortByTaskId = new Map<string, string>();
+  /** How many times one task has yielded to continue a long run. */
+  private readonly continuationsByTaskId = new Map<string, number>();
   /**
    * Per-task approval level, pinned by whoever created the task.
    *
@@ -1525,7 +1534,33 @@ export class TaskService {
         throw new Error(`Agent loop accepts at most ${this.maxToolCallsPerTurn()} tool calls per turn.`);
       }
       if (iteration === maxIterations - 1) {
-        throw new Error(`Agent loop exceeded ${maxIterations} iterations.`);
+        /*
+         * Running out of turns is not a task failure: the work is still valid.
+         * Save the exact message chain and yield, so a later slice continues
+         * from here instead of making the user retry a half-done job.
+         *
+         * The continuation counter is the guard against a model that would
+         * otherwise loop forever: after the cap it stops yielding and fails
+         * with a reason the user can act on.
+         */
+        const continuations = this.continuationsByTaskId.get(task.id) ?? 0;
+        if (continuations >= MAX_TASK_CONTINUATIONS) {
+          throw new Error(`Agent loop exceeded ${maxIterations} iterations and ${MAX_TASK_CONTINUATIONS} continuations.`);
+        }
+        this.continuationsByTaskId.set(task.id, continuations + 1);
+        this.store.saveLoopState(task.id, JSON.stringify({
+          version: 1,
+          iteration,
+          messages,
+        } satisfies LoopContinuationCheckpoint));
+        this.recordLoopEvent(task, 'agent_loop.turn_completed', 'running', { iteration, kind: 'slice_yield', reason: 'turn_budget' });
+        this.store.transitionTask(
+          task.id,
+          'interrupted',
+          this.eventInput(task, 'task.interrupted', 'interrupted'),
+          { error: 'turn budget exhausted; continuing from checkpoint' },
+        );
+        return;
       }
       messages.push({
         role: 'assistant',
@@ -1555,7 +1590,9 @@ export class TaskService {
       if (messages.length > 200) throw new Error('Agent loop exceeded its context budget.');
     }
     if (!completed) {
-      throw new Error(`Agent loop exceeded ${maxIterations} iterations.`);
+      // Reaching here means the loop broke out without a final turn and without
+      // a saved checkpoint; that is a real defect, not a scheduling boundary.
+      throw new Error(`Agent loop stopped after ${maxIterations} iterations without a checkpoint.`);
     }
     if (signal.aborted) {
       if (this.stopping) return;

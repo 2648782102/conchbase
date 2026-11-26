@@ -268,6 +268,16 @@ set to an absolute path, `mail_send`/`message_send` write one atomically renamed
 JSON file per message, which is an auditable local hand-off — not a claim that a
 provider delivered it.
 
+Memory recall ranks by vector similarity over local character n-grams
+(`memory-embedding.ts`) plus an exact-term bonus. It is dependency-free and
+deterministic: no embedding call per turn, and it covers Chinese text where
+whitespace tokenization fails. It does not catch true synonyms; that would need
+a model-backed index.
+
+A task that exhausts its turn budget no longer fails. It saves the exact message
+chain as a checkpoint, records a `slice_yield`, and resumes on the next
+admission; `MAX_TASK_CONTINUATIONS` bounds a model that would otherwise loop.
+
 Token usage is taken from the provider response, never estimated. When a
 provider omits `usage`, the task keeps no numbers instead of publishing zeros.
 Each model call records `agent_loop.provider_usage` (input tokens, output
