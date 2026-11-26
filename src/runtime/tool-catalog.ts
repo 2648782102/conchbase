@@ -57,6 +57,7 @@ const FAMILIES: Readonly<Record<string, ToolFamily>> = Object.freeze({
   web_search: 'search',
   document_read: 'documents',
   document_info: 'documents',
+  image_read: 'documents',
   archive_list: 'documents',
   calendar_list: 'local-time',
   calendar_create: 'local-time',

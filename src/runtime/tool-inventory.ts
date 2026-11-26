@@ -21,7 +21,8 @@ export type ToolPrerequisite =
   | 'draft-store'
   | 'memory-store'
   | 'developer'
-  | 'device-adapters';
+  | 'device-adapters'
+  | 'vision';
 
 export interface InventoryTool {
   readonly id: string;
@@ -44,6 +45,7 @@ export const TOOL_INVENTORY: readonly InventoryTool[] = Object.freeze([
   tool('document_read', 'documents', 'read', 'documents'),
   tool('document_info', 'documents', 'read', 'documents'),
   tool('archive_list', 'documents', 'read', 'documents'),
+  tool('image_read', 'documents', 'read', 'vision'),
 
   tool('calendar_list', 'local-time', 'read', 'local-time-store'),
   tool('calendar_create', 'local-time', 'write', 'local-time-store'),

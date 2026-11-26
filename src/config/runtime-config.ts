@@ -231,6 +231,8 @@ export interface RuntimeConfig {
   /** Web search tools, off unless explicitly enabled. */
   enableSearchTools?: boolean;
   enableDocumentTools?: boolean;
+  /** Pass workspace images to the vision model through `image_read`. */
+  enableImageTools?: boolean;
   /** Optional fixed argv for a local PDF text extractor. */
   pdfExtractor?: { readonly executable: string; readonly args: readonly string[] };
   /** Local calendar/reminder tools, off unless explicitly enabled. */
@@ -375,6 +377,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
   const enableHttpTools = env.CONCHBASE_ENABLE_HTTP_TOOLS === '1';
   const enableSearchTools = env.CONCHBASE_ENABLE_SEARCH_TOOLS === '1';
   const enableDocumentTools = env.CONCHBASE_ENABLE_DOCUMENT_TOOLS === '1';
+  const enableImageTools = env.CONCHBASE_ENABLE_IMAGE_TOOLS === '1';
   const pdfExtractor = parsePdfExtractor(env.CONCHBASE_PDF_EXTRACTOR, env.CONCHBASE_PDF_EXTRACTOR_ARGS);
   const enableLocalTimeTools = env.CONCHBASE_ENABLE_LOCAL_TIME_TOOLS === '1';
   const enableLocalDraftsTools = env.CONCHBASE_ENABLE_LOCAL_DRAFTS_TOOLS === '1';
@@ -473,6 +476,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
     ...(enableHttpTools ? { enableHttpTools: true } : {}),
     ...(enableSearchTools ? { enableSearchTools: true } : {}),
     ...(enableDocumentTools ? { enableDocumentTools: true } : {}),
+    ...(enableImageTools ? { enableImageTools: true } : {}),
     ...(pdfExtractor ? { pdfExtractor } : {}),
     ...(enableLocalTimeTools ? { enableLocalTimeTools: true } : {}),
     ...(enableLocalDraftsTools ? { enableLocalDraftsTools: true } : {}),

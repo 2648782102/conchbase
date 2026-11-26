@@ -17,6 +17,7 @@ import type { DraftStore } from './draft-store.js';
 import { createKnowledgeTools } from './knowledge-tools.js';
 import { createDeveloperTools, type TestCommandPolicy } from './developer-tools.js';
 import { createDeviceTools, type DeviceAdapters } from './device-tools.js';
+import { createImageTools, type VisionAnswer } from './image-tools.js';
 import { filterToolProvider, minimumLevelFor } from './tool-availability.js';
 import type { PermissionLevel } from '../kernel/policy.js';
 import type { AgentMemoryStore } from './agent-memory.js';
@@ -71,6 +72,8 @@ export async function createToolRuntime(options: {
   readonly enableDeveloperTools?: boolean;
   readonly testCommands?: TestCommandPolicy;
   readonly enableDeviceTools?: boolean;
+  readonly enableImageTools?: boolean;
+  readonly vision?: VisionAnswer;
   readonly deviceAdapters?: DeviceAdapters;
   /**
    * Whether outbound HTTP may reach private, loopback, and link-local addresses.
@@ -102,6 +105,9 @@ export async function createToolRuntime(options: {
     : null;
   const knowledge = (options.enableKnowledgeTools || allOpen) && options.memoryStore && options.organizationSnapshot && allowed({ id: 'memory_list', sideEffect: 'read' })
     ? createKnowledgeTools({ memory: options.memoryStore, organization: options.organizationSnapshot })
+    : null;
+  const images = options.enableImageTools && options.vision && allowed({ id: 'image_read', sideEffect: 'read' })
+    ? createImageTools({ root: options.root, vision: options.vision })
     : null;
   const devices = (options.enableDeviceTools || allOpen) && allowed({ id: 'system_info', sideEffect: 'read' })
     ? createDeviceTools(options.deviceAdapters ? { adapters: options.deviceAdapters } : {})
@@ -153,6 +159,7 @@ export async function createToolRuntime(options: {
     ...(drafts ? [drafts] : []),
     ...(knowledge ? [knowledge] : []),
     ...(developer ? [developer] : []),
+    ...(images ? [images] : []),
     ...(devices ? [devices] : []),
     ...(writes ? [writes] : []),
     ...(git ? [git] : []),

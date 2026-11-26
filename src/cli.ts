@@ -25,6 +25,8 @@ import { AgentChatMemory, createOpenAiCompatibleMemoryProposer } from './runtime
 import { createScheduleRunner } from './runtime/schedule-runner.js';
 import { createLocalTimeDueRunner } from './runtime/local-time-due.js';
 import { createPdfExtractor } from './runtime/pdf-text.js';
+import { createProviderVision } from './runtime/image-tools.js';
+import { OpenAiChatCompletionsProvider } from './runtime/magpie-provider.js';
 import { createOpenAiCompatibleSummarizer } from './runtime/context-summary.js';
 import { createAutomaticBackup } from './runtime/automatic-backup.js';
 import { assertSupportedNode } from './runtime/node-version.js';
@@ -225,6 +227,16 @@ async function main(argv: readonly string[]): Promise<void> {
       ...(config.enableDocumentTools ? {
         enableDocuments: true,
         ...(config.pdfExtractor ? { pdf: createPdfExtractor(config.pdfExtractor) } : {}),
+      } : {}),
+      ...(config.enableImageTools ? {
+        enableImageTools: true,
+        vision: createProviderVision({
+          provider: new OpenAiChatCompletionsProvider({
+            baseUrl: config.magpieBaseUrl,
+            model: config.defaultModel,
+            ...(config.magpieAppKey ? { appKey: config.magpieAppKey } : {}),
+          }),
+        }),
       } : {}),
       ...(config.enableLocalTimeTools ? { enableLocalTimeTools: true, localTimeStore: sharedStore.localTime } : {}),
       ...(config.enableLocalDraftsTools ? { enableLocalDraftsTools: true, draftStore: sharedStore.drafts } : {}),
@@ -465,6 +477,16 @@ async function main(argv: readonly string[]): Promise<void> {
       ...(config.enableDocumentTools ? {
         enableDocuments: true,
         ...(config.pdfExtractor ? { pdf: createPdfExtractor(config.pdfExtractor) } : {}),
+      } : {}),
+      ...(config.enableImageTools ? {
+        enableImageTools: true,
+        vision: createProviderVision({
+          provider: new OpenAiChatCompletionsProvider({
+            baseUrl: config.magpieBaseUrl,
+            model: config.defaultModel,
+            ...(config.magpieAppKey ? { appKey: config.magpieAppKey } : {}),
+          }),
+        }),
       } : {}),
       ...(config.enableLocalTimeTools ? { enableLocalTimeTools: true, localTimeStore: sharedStore.localTime } : {}),
       ...(config.enableLocalDraftsTools ? { enableLocalDraftsTools: true, draftStore: sharedStore.drafts } : {}),
