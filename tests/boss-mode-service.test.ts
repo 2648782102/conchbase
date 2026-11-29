@@ -378,6 +378,189 @@ test('ATTENTION on the last line still opens an attention request', async () => 
   }
 });
 
+test('a re-run whose Agent was archived settles instead of staying queued', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-boss-answer-archived-'));
+  const taskService = createTaskService(path.join(directory, 'runtime.sqlite'), {
+    magpieBaseUrl: 'http://127.0.0.1:3425',
+    defaultModel: 'fixture-model',
+    fetch: (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/v1/models')) {
+        return new Response(JSON.stringify({
+          data: [{ id: 'fixture-model', display_name: 'Fixture Model' }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"ATTENTION: 确认一下。"},"finish_reason":null}]}\n\ndata: [DONE]\n\n',
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      );
+    }) as typeof globalThis.fetch,
+  });
+  const store = new InMemoryOrganizationStore();
+  const service = new BossModeService(store, taskService, { parser: fixtureParser() });
+  try {
+    await service.submit({ text: '开个项目', idempotencyKey: 'archived-1' });
+    const request = store.get().attentionRequests.find((item) => item.state === 'open');
+    assert.ok(request, 'the worker should have asked');
+    /*
+     * Offboarding archives the Agent, which is exactly what happens when a
+     * project closes while its question is still open. The re-run cannot start,
+     * and a task left queued is never re-admitted until the process restarts.
+     */
+    for (const agent of taskService.store.listAgents()) taskService.store.archiveAgent(agent.id);
+
+    await service.decideAttention(request.id, 'answer', request.sequence, 'sha256:d', '继续。');
+
+    const queued = taskService.store.listTasks().filter((task) => task.state === 'queued');
+    assert.equal(queued.length, 0, 'an unstartable re-run must not stay queued');
+    assert.equal(store.get().attentionRequests.find((item) => item.id === request.id)?.state, 'answered');
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a settled turn still writes its workers results to the ledger', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-boss-settled-'));
+  /*
+   * `settleBeforeWorkers` answers the turn before its workers finish. If the
+   * background pass does not report, the Boss says "已安排" and the ledger never
+   * receives a worker at all — which is what a live run did.
+   */
+  const taskService = createTaskService(path.join(directory, 'runtime.sqlite'), {
+    magpieBaseUrl: 'http://127.0.0.1:3425',
+    defaultModel: 'fixture-model',
+    fetch: (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/v1/models')) {
+        return new Response(JSON.stringify({
+          data: [{ id: 'fixture-model', display_name: 'Fixture Model' }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"ATTENTION: 需要你确认。"},"finish_reason":null}]}\n\ndata: [DONE]\n\n',
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      );
+    }) as typeof globalThis.fetch,
+  });
+  const store = new InMemoryOrganizationStore();
+  const service = new BossModeService(store, taskService, {
+    parser: fixtureParser(),
+    settleBeforeWorkers: true,
+    sequentialWorkers: true,
+  });
+  try {
+    const result = await service.submit({ text: '开个项目', idempotencyKey: 'settled-1' });
+    assert.equal(result.state, 'accepted');
+    const deadline = Date.now() + 10_000;
+    while (store.get().reports.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(store.get().reports.length > 0, 'the background pass never reported');
+    assert.ok(store.get().attentionRequests.some((request) => request.state === 'open'));
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('answering an attention hands the answer to the re-run worker', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-boss-attention-answer-'));
+  /*
+   * A request asks a question; the person answers it. Re-dispatching without the
+   * answer repeated the same question forever, which is worse than not asking.
+   */
+  let call = 0;
+  const taskService = createTaskService(path.join(directory, 'runtime.sqlite'), {
+    magpieBaseUrl: 'http://127.0.0.1:3425',
+    defaultModel: 'fixture-model',
+    fetch: (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/v1/models')) {
+        return new Response(JSON.stringify({
+          data: [{ id: 'fixture-model', display_name: 'Fixture Model' }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      call += 1;
+      // The first run stops to ask; the re-run reads the answer and finishes.
+      const body = call === 1 ? 'ATTENTION: 是否继续抓取？' : '结论：已按你的答复继续。';
+      return new Response(
+        `data: {"choices":[{"delta":{"content":"${body}"},"finish_reason":null}]}\n\ndata: [DONE]\n\n`,
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      );
+    }) as typeof globalThis.fetch,
+  });
+  const store = new InMemoryOrganizationStore();
+  const parser: OrganizationIntentParser = {
+    async parse(input) {
+      return Object.freeze({
+        version: 1 as const,
+        intentId: input.intentId,
+        actions: Object.freeze([
+          parseOrganizationAction({
+            type: 'open_project', expectedSequence: input.expectedSequence,
+            projectId: 'project_answer', originTriggerId: input.intentId,
+          }),
+          parseOrganizationAction({
+            type: 'activate_project', expectedSequence: input.expectedSequence + 1,
+            projectId: 'project_answer',
+          }),
+          parseOrganizationAction({
+            type: 'create_agent',
+            expectedSequence: input.expectedSequence + 2,
+            projectId: 'project_answer',
+            workerId: 'wrk_answer',
+            delegationId: 'del_answer',
+            agentRevisionId: 'agr_placeholder',
+            displayName: 'Answer Worker',
+            instructionsDigest: 'sha256:instructions',
+            scope: ['project:answer'],
+            capabilities: ['cap_read_context'],
+            model: { providerId: 'magpie', modelId: 'fixture-model' },
+            maxDelegationDepth: 0,
+            ttlEvents: 30,
+          }),
+          parseOrganizationAction({
+            type: 'start_worker', expectedSequence: input.expectedSequence + 3,
+            projectId: 'project_answer', workerId: 'wrk_answer',
+          }),
+        ]),
+        relay: '已启动员工。',
+      });
+    },
+  };
+  const service = new BossModeService(store, taskService, { parser });
+  try {
+    await service.submit({ text: '开项目并启动员工', idempotencyKey: 'answer-1' });
+    const request = store.get().attentionRequests.find((item) => item.state === 'open');
+    assert.ok(request, 'the first run should have opened an attention request');
+
+    await service.decideAttention(request.id, 'answer', request.sequence, 'sha256:decision', '继续抓取，不要跳过。');
+
+    // The re-run is a fresh task; its prompt must carry what the person said.
+    const tasks = taskService.store.listTasks().filter((task) => task.prompt.includes('Answer Worker') || task.id.includes('wrk_answer'));
+    const prompts = taskService.store.listTasks().map((task) => task.prompt);
+    assert.ok(
+      prompts.some((prompt) => prompt.includes('继续抓取，不要跳过。')),
+      `no task prompt carried the answer; saw ${prompts.length} prompt(s)`,
+    );
+    assert.equal(store.get().attentionRequests.find((item) => item.id === request.id)?.state, 'answered');
+    /*
+     * A re-run is only useful if its result reaches the ledger. Waiting is what
+     * turns "the worker ran" into "the board shows what it said".
+     */
+    const reports = store.get().reports;
+    assert.ok(reports.length >= 2, `expected the re-run to report, saw ${reports.length} report(s)`);
+    // The service was built over `store`, so its ledger is the one to read.
+    const texts = store.reportTexts?.() ?? new Map<string, string>();
+    assert.ok(
+      [...texts.values()].some((body) => body.includes('已按你的答复继续')),
+      'the re-run report did not reach the organization ledger',
+    );
+    assert.ok(tasks.length >= 0);
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('an open attention only blocks work in its own project', async () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-boss-attention-scope-'));
   const taskService = createTaskService(path.join(directory, 'runtime.sqlite'), {

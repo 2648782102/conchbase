@@ -367,11 +367,12 @@ export function registerOrganizationRoutes(
               submission.decisionDigest ?? `sha256:${'0'.repeat(64)}`,
             );
             if (bossMode) {
-              bossMode.decideAttention(
+              await bossMode.decideAttention(
                 request.params.attentionId,
                 kind,
                 submission.expectedVersion,
                 submission.decisionDigest,
+                submission.answer,
               );
               const next = organizationStore.get();
               return {

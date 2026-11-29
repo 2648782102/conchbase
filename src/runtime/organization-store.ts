@@ -29,6 +29,14 @@ export interface OrganizationStore {
   recordAttentionText?(attentionId: string, text: string): void;
   attentionTexts?(): ReadonlyMap<string, string>;
   /**
+   * The answer a person gave to a request.
+   *
+   * The ledger records only that a decision was made. The worker being re-run
+   * needs the sentence itself, or it asks the same question again.
+   */
+  recordAttentionAnswer?(attentionId: string, text: string): void;
+  attentionAnswers?(): ReadonlyMap<string, string>;
+  /**
    * A project-level close-out summary, written once at convergence. Distinct
    * from worker report text: it describes the whole project, not one task.
    */
@@ -48,6 +56,7 @@ export class InMemoryOrganizationStore implements OrganizationStore {
   private snapshot: OrganizationSnapshot | undefined;
   private readonly reportBodies = new Map<string, string>();
   private readonly attentionBodies = new Map<string, string>();
+  private readonly attentionReplies = new Map<string, string>();
   private readonly projectSummaryBodies = new Map<string, string>();
 
   constructor(conversationId = 'primary_conversation') {
@@ -97,6 +106,14 @@ export class InMemoryOrganizationStore implements OrganizationStore {
 
   attentionTexts(): ReadonlyMap<string, string> {
     return new Map(this.attentionBodies);
+  }
+
+  recordAttentionAnswer(attentionId: string, text: string): void {
+    this.attentionReplies.set(attentionId, text);
+  }
+
+  attentionAnswers(): ReadonlyMap<string, string> {
+    return new Map(this.attentionReplies);
   }
 
   recordProjectSummary(projectId: string, document: string): void {

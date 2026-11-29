@@ -170,6 +170,7 @@ test('organization reads, attention decisions, and events expose only bounded pu
     const answered = await request(app, 'POST', `/v1/organization/attention/${attentionId}/answer`, {
       expectedVersion,
       decisionDigest: 'sha256_decision',
+      answer: '继续抓取，但只保留标题。',
     });
     assert.equal(answered.statusCode, 200);
     assert.equal(answered.json().attentionRequest.state, 'answered');

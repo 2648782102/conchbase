@@ -161,6 +161,8 @@ export class BossModeService {
   private readonly onAccepted: BossModeServiceOptions['onAccepted'];
   private readonly bossMemory: BossMemory;
   private readonly workerExecutions = new Map<string, WorkerExecutionRecord>();
+  /** Background worker settles that have not finished writing yet. */
+  private readonly backgroundSettles = new Set<Promise<void>>();
   private readonly startedWorkers = new Set<string>();
   private currentDeferredStarts = new Set<string>();
   private readonly outcomeByTaskId = new Map<string, string>();
@@ -408,11 +410,14 @@ export class BossModeService {
   }
 
   private async runWorkersInBackground(records: readonly WorkerExecutionRecord[]): Promise<void> {
-    const outcomes: WorkerOutcome[] = [];
-    const report = (outcome: WorkerOutcome) => this.onWorkerOutcome?.(outcome);
-    if (records.length > 0) outcomes.push(...await this.collectWorkerOutcomes(records, report));
-    if (this.waitForTasks) outcomes.push(...await this.drainHeldWorkers(report));
-    void outcomes;
+    /*
+     * Tracked so a repeated submit does not start a second settle of the same
+     * worker, and so `stop()` can wait for the writes already in flight instead
+     * of closing the database underneath them.
+     */
+    const run = this.settleBackground(records).finally(() => { this.backgroundSettles.delete(run) });
+    this.backgroundSettles.add(run);
+    await run;
   }
 
   private async applyParsedAction(
@@ -644,16 +649,28 @@ export class BossModeService {
     return this.store.get();
   }
 
-  decideAttention(
+  async decideAttention(
     attentionId: string,
     kind: 'answer' | 'withdraw',
     expectedVersion: number,
     decisionDigest?: string,
-  ): OrganizationSnapshot {
+    answerText?: string,
+  ): Promise<OrganizationSnapshot> {
     const snapshot = this.store.get();
     const request = snapshot.attentionRequests.find((item) => item.id === attentionId);
     if (!request) throw new OrganizationNotFoundError('Attention request not found.');
     if (request.state !== 'open') throw new OrganizationConflictError('AttentionRequest is not open.');
+    /*
+     * Retain the answer before the re-run reads it. A decision that is recorded
+     * without its words leaves the worker to ask the same question again, which
+     * is what made answering feel like nothing happened.
+     */
+    if (kind === 'answer') {
+      const reply = boundedAttentionAnswer(answerText);
+      if (reply.length > 0) {
+        try { this.store.recordAttentionAnswer?.(attentionId, reply); } catch { /* best effort */ }
+      }
+    }
     if (request.sequence !== expectedVersion) {
       throw new OrganizationConflictError('AttentionRequest expectedVersion is stale.');
     }
@@ -665,6 +682,15 @@ export class BossModeService {
       decisionDigest: decisionDigest ?? digest(`decision:${attentionId}:${expectedVersion}`),
     });
     this.answerAttention(action as Extract<OrganizationAction, { type: 'answer_attention' }>);
+    /*
+     * A decision made outside a Boss turn restarts the worker itself, so nothing
+     * else is waiting for it. Wait here and record what it says: otherwise the
+     * task finishes silently and the board keeps showing the answered request.
+     */
+    if (kind === 'answer') {
+      const restarted = this.workerExecutions.get(request.workerId);
+      if (restarted !== undefined) await this.settleAnsweredWorkers([restarted]);
+    }
     return this.store.get();
   }
 
@@ -1004,6 +1030,7 @@ export class BossModeService {
   private rebindIfTerminal(
     record: WorkerExecutionRecord,
     projectId: string,
+    promptOverride?: string,
   ): WorkerExecutionRecord | null {
     const platform = this.taskService?.store.platform;
     if (!platform) return null;
@@ -1017,7 +1044,7 @@ export class BossModeService {
     // task is interrupted with a checkpoint and resumes in place, so it keeps
     // its binding just like a not-yet-started `open` item.
     if (state === 'open' || state === 'paused') return null;
-    this.rebindResumedWorker(record.workerId, projectId);
+    this.rebindResumedWorker(record.workerId, projectId, promptOverride);
     return this.workerExecutions.get(record.workerId) ?? null;
   }
 
@@ -1026,7 +1053,7 @@ export class BossModeService {
    * belongs to a terminal WorkItem, so the only correct way to run the work
    * again is a fresh binding rather than replaying the old one.
    */
-  private rebindResumedWorker(workerId: string, projectId: string): void {
+  private rebindResumedWorker(workerId: string, projectId: string, promptOverride?: string): void {
     const taskService = this.taskService;
     const record = this.workerExecutions.get(workerId);
     if (!taskService || !record) return;
@@ -1037,7 +1064,7 @@ export class BossModeService {
     // id fails with "Archived Agents cannot start new tasks".
     const task = taskService.store.createAgentTask({
       id: `task_${reference(`${workerId}:resume:${this.store.get().events.length}`)}`,
-      prompt: previous.prompt,
+      prompt: promptOverride ?? previous.prompt,
       agentId: record.agentId,
       expectedAgentRevisionId: record.agentRevisionId,
     });
@@ -1219,6 +1246,50 @@ export class BossModeService {
   }
 
   /**
+   * Await the re-runs an answered request started, and record what they say.
+   *
+   * `answerAttention` restarts a dismissed worker outside any Boss turn, so
+   * nothing would otherwise wait for it: the task finished, but no report was
+   * written and the board kept showing the old question. This is that wait.
+   * @param records - the workers just restarted.
+   * @param onOutcome - optional sink for each settled outcome.
+   * @returns the settled outcomes, in dispatch order.
+   */
+  /**
+   * Wait for workers this turn hired, then report whatever they said.
+   *
+   * With `settleBeforeWorkers` the Boss answers its turn before the workers
+   * finish, so the background pass is the only place their outcomes can reach
+   * the ledger. `drainHeldWorkers` runs after it, because a worker held for
+   * capacity becomes startable exactly when one of these settles.
+   */
+  private async settleBackground(records: readonly WorkerExecutionRecord[]): Promise<void> {
+    try {
+      const report = (outcome: WorkerOutcome) => this.onWorkerOutcome?.(outcome);
+      if (records.length > 0) await this.collectWorkerOutcomes(records, report);
+      if (this.waitForTasks) await this.drainHeldWorkers(report);
+    } catch (cause) {
+      // A settled turn must not crash the process: the ledger keeps whatever
+      // was written and the next turn re-reads it.
+      process.stderr.write(`[boss-mode] background worker settle failed: ${boundedError(cause)}\n`);
+    }
+  }
+
+  private async settleAnsweredWorkers(
+    records: readonly WorkerExecutionRecord[],
+    onOutcome?: (outcome: WorkerOutcome) => void,
+  ): Promise<readonly WorkerOutcome[]> {
+    if (records.length === 0) return Object.freeze([]);
+    /*
+     * A retry keeps the task id, so the ledger still holds that task's previous
+     * digest. That record is what the last report was, not a promise that this
+     * run has already been written; without this flag the re-run settles silently
+     * and the board keeps showing the question that was just answered.
+     */
+    return this.collectWorkerOutcomes(records, onOutcome, true);
+  }
+
+  /**
    * Re-admit previously held workers as admitted ones finish and release
    * capacity. Each round starts whatever the scheduler now admits, waits for
    * those workers, and repeats until nothing new can start.
@@ -1372,6 +1443,7 @@ export class BossModeService {
   private async collectWorkerOutcomes(
     records: readonly WorkerExecutionRecord[],
     onOutcome?: (outcome: WorkerOutcome) => void,
+    allowRepeat = false,
   ): Promise<readonly WorkerOutcome[]> {
     const taskService = this.taskService;
     if (!taskService) return Object.freeze([]);
@@ -1425,7 +1497,7 @@ export class BossModeService {
       // keyed by task. An already-recorded outcome is still returned so a
       // repeated submit can restate the result instead of dropping it.
       const previous = this.outcomeByTaskId.get(record.taskId);
-      if (previous) continue;
+      if (previous && !allowRepeat) continue;
       const summaryDigest = digest(`${record.taskId}:${task.state}:${output}`);
       // A task can report once per resumed slice, so report ids carry
       // a per-task sequence instead of colliding on the same task id.
@@ -1461,8 +1533,24 @@ export class BossModeService {
         state: isSliceYield ? 'waiting' : needsAttention ? 'attention' : task.state === 'succeeded' ? 'ready' : 'failed',
         summaryDigest,
       });
-      if (needsAttention) {
-        const attentionId = `att_${reference(`${record.taskId}:attention`)}`;
+      /*
+       * A retry keeps the task id, so it derives the same request id as the
+       * attempt that already asked. Recording a second request for that id is a
+       * conflict, and the ledger already has the open one — so only ask when
+       * nothing is open for this worker yet.
+       */
+      const requestId = `att_${reference(`${record.taskId}:attention`)}`;
+      /*
+       * Two facts both mean "this task has already been heard": an open request
+       * for this worker, and a request this task minted earlier in any state.
+       * Checking only the first missed the answered one a retry is answering,
+       * and re-recording the same id threw a conflict instead of continuing.
+       */
+      const state = this.store.get();
+      const alreadyAsking = state.attentionRequests.some((entry) =>
+        entry.id === requestId || (entry.workerId === record.workerId && entry.state === 'open'));
+      if (needsAttention && !alreadyAsking) {
+        const attentionId = requestId;
         /*
          * The ledger keeps a digest of the question, which nobody can answer.
          * Retain the worker's own words beside it, bounded like every other
@@ -1518,11 +1606,56 @@ export class BossModeService {
     const request = snapshot.attentionRequests.find((item) => item.id === action.attentionId && item.state === 'open');
     if (!request) return Object.freeze({ action, status: 'skipped' as const, detail: 'Attention is not open.' });
     const record = this.workerExecutions.get(request.workerId);
+    const reply = action.type === 'answer_attention'
+      ? boundedAttentionAnswer(this.store.attentionAnswers?.().get(action.attentionId))
+      : '';
     applyAction(this.store, action);
     if (!record) return Object.freeze({ action, status: 'dispatched' as const });
     const retry = taskService.retryTask(record.taskId);
+    /*
+     * The retry keeps the task and its prompt. Rewrite it in place so the worker
+     * reads the person's answer instead of re-asking the question it already
+     * asked; a retry without the reply would just produce the same ATTENTION
+     * line again.
+     */
+    if (reply.length > 0) {
+      taskService.store.updateQueuedTaskPrompt(retry.id, [
+        retry.prompt,
+        '',
+        '你已经向人提出过一个问题，这是对方的答复（Runtime 注入，直接采用，不要再次提问）：',
+        reply,
+        '按此答复继续完成原任务；除非遇到新的、与这份答复无关的阻塞，否则不要再输出 ATTENTION。',
+      ].join('\n'));
+    }
     taskService.setTaskSliceBudget(retry.id, this.workerSliceIterations);
-    taskService.startTask(retry.id);
+    try {
+      taskService.startTask(retry.id);
+    } catch (cause) {
+      /*
+       * A re-run whose Agent was archived while the request sat open cannot
+       * start. Leaving the task queued strands it forever — the queue is only
+       * re-admitted at process start — so settle it with the reason instead.
+       */
+      const reason = boundedError(cause);
+      try {
+        taskService.store.transitionTask(
+          retry.id,
+          'failed',
+          {
+            taskId: retry.id,
+            type: 'task.failed',
+            state: 'failed',
+            configurationRevisionId: retry.configurationRevisionId,
+            attempt: retry.attempt,
+            ...(retry.agentId ? { agentId: retry.agentId } : {}),
+          },
+          { error: `Worker could not resume: ${reason}` },
+        );
+      } catch {
+        // The ledger already carries the failure; nothing else to settle.
+      }
+      return Object.freeze({ action, status: 'failed' as const, detail: `Worker could not resume: ${reason}` });
+    }
     return Object.freeze({ action, status: 'dispatched' as const });
   }
 
@@ -1663,9 +1796,17 @@ export { OrganizationIntentParseError, OrganizationValidationError, Organization
  * @param output - the task's full output.
  * @returns the question text, or an empty string when the marker opens nothing.
  */
+export function boundedAttentionAnswer(text: string | undefined): string {
+  if (typeof text !== 'string') return '';
+  const flat = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return flat.slice(0, 600);
+}
+
 export function attentionQuestion(output: string): string {
   const match = /(?:^|\n)\s*ATTENTION:\s*([\s\S]*)$/i.exec(output);
   if (match?.[1] === undefined) return '';
   const text = match[1].replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   return text.slice(0, 600);
 }
+
+

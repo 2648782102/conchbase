@@ -27,6 +27,13 @@ export interface OrganizationIntentSubmission {
 export interface OrganizationAttentionSubmission {
   readonly expectedVersion: number;
   readonly decisionDigest?: string;
+  /**
+   * The answer itself, when the decision is `answer`.
+   *
+   * A decision without its words leaves the worker to ask again, so the body
+   * travels with the submission rather than being reconstructed later.
+   */
+  readonly answer?: string;
 }
 
 export interface OrganizationIntentResult {
@@ -127,16 +134,22 @@ export function organizationAttentionVersion(request: { readonly sequence: numbe
 
 export function parseAttentionSubmission(input: unknown): OrganizationAttentionSubmission {
   if (!isRecord(input)) throw new OrganizationIntentValidationError('Attention submission must be an object.');
-  const allowed = new Set(['expectedVersion', 'decisionDigest']);
+  const allowed = new Set(['expectedVersion', 'decisionDigest', 'answer']);
   const unknown = Object.keys(input).filter((key) => !allowed.has(key));
   if (unknown.length > 0) {
     throw new OrganizationIntentValidationError(`Attention submission has unknown fields: ${unknown.sort().join(', ')}.`);
   }
   const expectedVersion = boundedInteger(input.expectedVersion, 'expectedVersion', 1);
-  if (input.decisionDigest === undefined) return Object.freeze({ expectedVersion });
+  const answer = input.answer === undefined
+    ? undefined
+    : boundedString(input.answer, 'answer', 600);
+  if (input.decisionDigest === undefined) {
+    return Object.freeze(answer === undefined ? { expectedVersion } : { expectedVersion, answer });
+  }
   return Object.freeze({
     expectedVersion,
     decisionDigest: boundedString(input.decisionDigest, 'decisionDigest', 128),
+    ...(answer === undefined ? {} : { answer }),
   });
 }
 
