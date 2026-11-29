@@ -347,3 +347,86 @@ test('a worker held by the global work limit starts when the other project finis
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+/**
+ * A worker task can start before the Boss records the start.
+ *
+ * `createTaskService` re-admits every non-terminal task at process start, so a
+ * worker the Boss left queued begins running before any Boss exists. Nothing
+ * moves the worker out of `authorized`, and `report_worker` from that state is
+ * rejected — the run succeeds and its result disappears. That is what a live
+ * project showed: task `succeeded`, no report, worker still authorized.
+ */
+test('a task resumed before the Boss starts reports instead of being rejected', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-out-of-band-'));
+  const makeService = () => createTaskService(path.join(directory, 'runtime.sqlite'), {
+    magpieBaseUrl: 'http://127.0.0.1:3425',
+    defaultModel: 'fixture-model',
+    fetch: (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/v1/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'fixture-model' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"the answer"},"finish_reason":null}]}\n\ndata: [DONE]\n\n',
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      );
+    }) as typeof globalThis.fetch,
+  });
+  let first = makeService();
+  try {
+    const store = new InMemoryOrganizationStore();
+    // Create the worker and its task, then stop before anything starts it,
+    // exactly as a Boss turn that was cut short leaves the ledger.
+    const setup = new BossModeService(store, first, {
+      // Two workers in one project with room for one leaves the second held
+      // with a queued task — the same shape a restart has to adopt.
+      parser: multiWorkerParser(['project_resume', 'project_resume']),
+      waitForTasks: false,
+      schedulerLimits: { globalActive: 8, perProjectActive: 1 },
+      sequentialWorkers: false,
+    });
+    await setup.submit({ text: 'hire', idempotencyKey: 'out-of-band' });
+    const heldWorker = store.get().workers.find((worker) => worker.state === 'authorized');
+    assert.ok(heldWorker, 'one worker is left authorized');
+    const workerTask = first.store.listTasks().find((task) =>
+      task.state === 'queued' && task.prompt.includes('project_resume'));
+    assert.ok(workerTask, 'its task is queued');
+    const heldWorkerId = heldWorker!.id;
+    await first.stop();
+
+    // The new process re-admits that queued task on construction, so it runs
+    // with no Boss having started it.
+    first = makeService();
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && first.store.getTask(workerTask!.id)?.state !== 'succeeded') {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(first.store.getTask(workerTask!.id)?.state, 'succeeded');
+    assert.equal(
+      store.get().workers.find((worker) => worker.id === heldWorkerId)?.state,
+      'authorized',
+      'the ledger still believes the worker never started',
+    );
+
+    // A fresh Boss must adopt that running/done task and write the report.
+    new BossModeService(store, first, {
+      parser: multiWorkerParser(['project_resume', 'project_resume']),
+      waitForTasks: false,
+      schedulerLimits: { globalActive: 8, perProjectActive: 1 },
+      sequentialWorkers: false,
+    });
+    const reportDeadline = Date.now() + 5_000;
+    while (Date.now() < reportDeadline && store.get().reports.length === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(
+      store.get().reports.some((report) => report.workerId === heldWorkerId && report.state === 'ready'),
+      'the adopted task writes its report instead of failing from `authorized`',
+    );
+  } finally {
+    await first.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

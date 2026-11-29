@@ -233,6 +233,7 @@ export class BossModeService {
     this.sequentialWorkers = options.sequentialWorkers !== false;
     this.restoreRecords();
     this.resumeStrandedWorkers();
+    this.watchOutOfBandWorkers();
     this.coordinator = new OrganizationCoordinator(store, {
       listWorkState: () => this.listWorkState(),
       startWork: (workItemId, expectedState) => { this.workControl('startWork', workItemId, expectedState); },
@@ -308,6 +309,63 @@ export class BossModeService {
     if (this.capacityHeld.size === 0) return;
     this.ensureHeldWatch();
     this.queueHeldDrain();
+  }
+
+  /**
+   * Adopt work the task layer resumed without the ledger's start event.
+   *
+   * `createTaskService` re-admits every non-terminal task at process start,
+   * including a worker task that the Boss had queued. That task begins to run
+   * before any Boss exists, so nothing moves the worker out of `authorized` —
+   * and `report_worker` from `authorized` is rejected, which turns a finished
+   * run into silence. The same shape appears when a run finishes while a
+   * previous process is settling it.
+   *
+   * A task that is no longer `queued` is proof the work is under way (or done),
+   * so the ledger must record the start before the result can be reported.
+   */
+  private adoptOutOfBandWorkers(): readonly WorkerExecutionRecord[] {
+    const taskService = this.taskService;
+    if (!taskService) return Object.freeze([]);
+    const adopted: WorkerExecutionRecord[] = [];
+    for (const record of this.workerExecutions.values()) {
+      const worker = this.store.get().workers.find((item) => item.id === record.workerId);
+      if (!worker || !['authorized', 'idle'].includes(worker.state)) continue;
+      const task = taskService.store.getTask(record.taskId);
+      if (!task || task.state === 'queued') continue;
+      try {
+        const platform = taskService.store.platform;
+        const workState = platform.getWorkItemDetail(record.workItemId).workItem.state;
+        if (workState === 'open' || workState === 'paused') {
+          platform.startWork(record.workItemId, workState);
+        }
+        applyAction(this.store, {
+          type: 'start_worker',
+          expectedSequence: this.store.get().events.length,
+          projectId: record.projectId,
+          workerId: record.workerId,
+        });
+        this.startedWorkers.add(record.workerId);
+        adopted.push(record);
+      } catch {
+        // A worker whose delegation expired cannot be replayed; leave it for a
+        // Boss turn, which can say so instead of guessing.
+      }
+    }
+    return Object.freeze(adopted);
+  }
+
+  /** Starts adoption at construction and keeps watching for later strays. */
+  private watchOutOfBandWorkers(): void {
+    const adopted = this.adoptOutOfBandWorkers();
+    if (adopted.length === 0) return;
+    const run = this.collectWorkerOutcomes(adopted, (outcome) => this.onWorkerOutcome?.(outcome))
+      .then(() => undefined)
+      .catch((cause) => {
+        process.stderr.write(`[boss-mode] adopted worker settle failed: ${boundedError(cause)}\n`);
+      })
+      .finally(() => { this.backgroundSettles.delete(run); });
+    this.backgroundSettles.add(run);
   }
 
   private queueHeldDrain(): void {
@@ -721,15 +779,15 @@ export class BossModeService {
         this.startedWorkers.delete(action.workerId);
       }
       const worker = this.store.get().workers.find((item) => item.id === action.workerId);
-      const mutated = Boolean(worker && ['authorized', 'idle'].includes(worker.state));
-      if (mutated) this.refreshUpstreamReportInPrompt(action.projectId, action.workerId);
+      if (worker && ['authorized', 'idle'].includes(worker.state)) {
+        this.refreshUpstreamReportInPrompt(action.projectId, action.workerId);
+      }
       const execution = this.ensureWorkItem(action);
       context.executions.push(execution);
       if (execution.status !== 'dispatched') {
         // Held or failed: the worker stays authorized/idle for a later turn.
         return;
       }
-      if (mutated) applyAction(this.store, action);
       this.startedWorkers.add(action.workerId);
       {
         // A re-run dispatches a new task; it must be awaited like a fresh hire,
@@ -1110,8 +1168,7 @@ export class BossModeService {
             detail: execution.detail ?? 'Worker start was held.',
           });
         }
-        applyAction(this.store, start);
-        this.startedWorkers.add(action.workerId);
+        // `ensureWorkItem` already recorded the start before dispatching.
       }
       return Object.freeze({ action: normalized, status: 'created-agent' as const });
     } catch (cause) {
@@ -1465,7 +1522,6 @@ export class BossModeService {
     // A resumed slice on the same task id is a new outcome; allow it
     // to be reported instead of being deduplicated as a repeated submit.
     this.outcomeByTaskId.delete(record.taskId);
-    applyAction(this.store, start);
     this.startedWorkers.add(record.workerId);
     return true;
   }
@@ -1598,6 +1654,7 @@ export class BossModeService {
       const rebound = this.rebindIfTerminal(record, action.projectId);
       if (rebound) {
         platform.startWork(rebound.workItemId, 'open');
+        this.recordStart(rebound);
         this.taskService?.setTaskSliceBudget(rebound.taskId, this.workerSliceIterations);
         this.taskService?.startTask(rebound.taskId);
         return Object.freeze({ action, status: 'dispatched' as const });
@@ -1606,12 +1663,31 @@ export class BossModeService {
       // capacity-held worker from `open`.
       const currentWorkState = platform.getWorkItemDetail(record.workItemId).workItem.state;
       platform.startWork(record.workItemId, currentWorkState === 'paused' ? 'paused' : 'open');
+      /*
+       * Record the start before the task can run. A fast task can finish in the
+       * same tick, and a report from a worker the ledger still calls
+       * `authorized` is rejected — the run succeeds and its result vanishes.
+       */
+      this.recordStart(record);
       this.taskService?.setTaskSliceBudget(record.taskId, this.workerSliceIterations);
       this.taskService?.startTask(record.taskId);
       return Object.freeze({ action, status: 'dispatched' as const });
     } catch (cause) {
       return Object.freeze({ action, status: 'failed' as const, detail: boundedError(cause) });
     }
+  }
+
+  /** Moves one worker to `running` in the ledger, exactly once. */
+  private recordStart(record: WorkerExecutionRecord): void {
+    const worker = this.store.get().workers.find((item) => item.id === record.workerId);
+    if (!worker || !['authorized', 'idle'].includes(worker.state)) return;
+    applyAction(this.store, {
+      type: 'start_worker',
+      expectedSequence: this.store.get().events.length,
+      projectId: record.projectId,
+      workerId: record.workerId,
+    });
+    this.startedWorkers.add(record.workerId);
   }
 
   // A worker that fails twice is retired instead of retried forever. This keeps the
@@ -1716,8 +1792,8 @@ export class BossModeService {
         }) as Extract<OrganizationAction, { type: 'start_worker' }>;
         const execution = this.ensureWorkItem(startAction);
         if (execution.status === 'dispatched') {
-          applyAction(this.store, startAction);
-          this.startedWorkers.add(record.workerId);
+          // `ensureWorkItem` records the start before dispatching; applying it
+          // again would reject a worker that is already `running`.
           if (taskService.store.getTask(record.taskId)?.state === 'queued') {
             taskService.setTaskSliceBudget(record.taskId, this.workerSliceIterations);
             taskService.startTask(record.taskId);
