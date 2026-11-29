@@ -88,6 +88,12 @@ Updated: 2026-11-29
   previous database file.
 - SQLite has a single runtime owner. Multi-process operation and broad crash
   testing are not complete product features.
+- A worker start can be declined for capacity (a busy model slot, or the
+  global/per-project work allowance). The Runtime now keeps such a worker
+  moving: it wakes on task completion, slow-sweeps, and at process start picks
+  up any worker left authorized with a queued task. It also adopts a worker
+  task the task layer resumed on its own, so the run still reports instead of
+  failing because the ledger never saw the start.
 - Provider adapters are verified: `openai-compatible` uses its own endpoint and
   catalog via `CONCHBASE_PROVIDER_ENDPOINTS`, and `npm run probe:provider`
   passed catalog, streaming, and failure checks against the local Magpie test
