@@ -174,12 +174,35 @@ export class BossModeService {
   private heldDrainInFlight = false;
   private heldDrainQueued = false;
   /**
-   * Workers whose start was declined for want of a model slot. Only these are
-   * woken by task completions: other holds (project/global limits) drain at the
-   * end of a Boss turn, and deferred workers must keep their dispatch order.
+   * Workers a capacity decision left unstarted.
+   *
+   * All three hold reasons qualify: a worker blocked by the global or project
+   * allowance is as stranded as one blocked by a busy model slot, because the
+   * scheduler counts *running* WorkItems and nothing turns an `open` one into
+   * `running` on its own. Deferred workers from a sequential plan keep their
+   * order through the turn's own drain, so only a start the scheduler actually
+   * refused is admitted here.
    */
   private readonly capacityHeld = new Map<string, string>();
   private heldWatch: (() => void) | null = null;
+  private heldSweepTimer: NodeJS.Timeout | null = null;
+  /**
+   * Serializes every admission pass.
+   *
+   * A Boss turn drains held workers, and a task completion can start the pump
+   * at the same time. Two concurrent passes both read `open`+`queued` and both
+   * dispatch, which duplicates the start and leaves a worker `running` with no
+   * report. Chaining the passes makes the second see the first's result.
+   */
+  private drainChain: Promise<unknown> = Promise.resolve();
+  /**
+   * Slow re-check for a stranded worker.
+   *
+   * Capacity can free without a task event: another project's WorkItem may be
+   * cancelled or archived. A periodic check is the only way to notice, and it
+   * must stay slower than any single model call so it is not a busy loop.
+   */
+  private static readonly HELD_SWEEP_MS = 15_000;
   private turnAdmissionHolds: {
     readonly workItemId: string;
     readonly projectId: string;
@@ -224,13 +247,12 @@ export class BossModeService {
   /**
    * Re-admit capacity-held workers whenever some task stops running.
    *
-   * `admitWorkerStart` declines a start when every model slot is busy and
-   * leaves the worker authorized with a queued task. Only a slot release can
-   * make it startable again, and the release happens in a `finally` on the
-   * task's own promise — after the terminal transition was announced. A
-   * synchronous sweep would still read the old slot count and strand the
-   * worker, which is exactly what left a live project's employee queued for
-   * good. Sweeping on a later tick closes that window.
+   * Any capacity decline leaves the worker authorized with a queued task, and
+   * only a release can make it startable again. For a model slot that release
+   * happens in a `finally` on the task's own promise — after the terminal
+   * transition was announced — so a synchronous sweep would still read the old
+   * count and strand the worker, which is exactly what left a live project's
+   * employee queued for good. Sweeping on a later tick closes that window.
    *
    * The subscription exists only while something is capacity-held, so an idle
    * Runtime keeps no listener on the task service.
@@ -249,6 +271,21 @@ export class BossModeService {
   private stopHeldWatch(): void {
     this.heldWatch?.();
     this.heldWatch = null;
+    if (this.heldSweepTimer !== null) {
+      clearInterval(this.heldSweepTimer);
+      this.heldSweepTimer = null;
+    }
+  }
+
+  private scheduleHeldSweep(): void {
+    this.heldSweepTimer = setInterval(() => {
+      if (this.capacityHeld.size === 0) {
+        this.stopHeldWatch();
+        return;
+      }
+      this.queueHeldDrain();
+    }, BossModeService.HELD_SWEEP_MS);
+    this.heldSweepTimer.unref?.();
   }
 
   /**
@@ -295,13 +332,19 @@ export class BossModeService {
     }, 0);
   }
 
+  private serializeDrain<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.drainChain.then(work, work);
+    this.drainChain = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
   /**
    * Start whatever capacity-held worker now fits, and report it when it ends.
    *
    * A start that is still declined keeps its entry: the next terminal task
-   * releases another slot and triggers this again. A start declined for a
-   * different reason (an open attention, say) leaves the entry to the normal
-   * turn path instead of holding a listener forever.
+   * releases more room and triggers this again. A worker blocked by something
+   * other than capacity (an open attention, say) leaves the entry to the
+   * normal turn path instead of holding a listener forever.
    */
   private async drainCapacityHeld(): Promise<void> {
     if (this.capacityHeld.size === 0) {
@@ -309,13 +352,20 @@ export class BossModeService {
       return;
     }
     /*
+     * A worker released by another task's completion is only one trigger. The
+     * scheduler can also free room when an unrelated WorkItem is cancelled or
+     * archived, which writes no task event at all — so a stranded worker gets
+     * a slow re-check instead of waiting forever for the next turn.
+     */
+    if (this.heldSweepTimer === null) this.scheduleHeldSweep();
+    /*
      * Admission records why a start was held for the turn that asked. This
      * pump runs outside any turn, so its probes must not answer for the next
      * one; keep the turn's list as it was across the sweep.
      */
     const turnHolds = this.turnAdmissionHolds;
     try {
-      await this.drainCapacityHeldNow();
+      await this.serializeDrain(() => this.drainCapacityHeldNow());
     } finally {
       this.turnAdmissionHolds = turnHolds;
     }
@@ -323,6 +373,7 @@ export class BossModeService {
 
   private async drainCapacityHeldNow(): Promise<void> {
     const report = (outcome: WorkerOutcome) => this.onWorkerOutcome?.(outcome);
+    this.completeSettledWorkItems();
     const admitted: WorkerExecutionRecord[] = [];
     for (const workerId of [...this.capacityHeld.keys()]) {
       const record = this.workerExecutions.get(workerId);
@@ -340,12 +391,12 @@ export class BossModeService {
         request.state === 'open' && request.projectId === record.projectId);
       const admission = this.admitWorkerStart(record.workItemId, record.projectId);
       /*
-       * Keep waiting only when capacity is still the reason. Anything else —
-       * an open attention, a task that moved on, or a failure the pump cannot
-       * fix — belongs to the next Boss turn, which can say what happened.
+       * Keep waiting while capacity is still the reason. Anything else — an
+       * open attention, a task that moved on, or a failure the pump cannot fix
+       * — belongs to the next Boss turn, which can say what happened.
        */
       if (blocked || task === null || task === undefined || task.state !== 'queued'
-        || admission.admitted || admission.reason !== 'model-slot-limit') {
+        || admission.admitted) {
         this.capacityHeld.delete(workerId);
       }
     }
@@ -356,6 +407,31 @@ export class BossModeService {
      */
     if (admitted.length > 0) await this.collectWorkerOutcomes(admitted, report);
     if (this.capacityHeld.size === 0) this.stopHeldWatch();
+  }
+
+  /**
+   * Close WorkItems whose task already ended.
+   *
+   * Normally `collectWorkerOutcomes` does this as it reports. When that pass
+   * never runs — the Runtime stopped mid-settle, or a turn was told not to wait
+   * — the WorkItem stays `running` and the scheduler counts it as active
+   * forever, starving every later worker. The task state is the authority, so
+   * a terminal task always means its WorkItem must not stay running.
+   */
+  private completeSettledWorkItems(): void {
+    const platform = this.taskService?.store.platform;
+    if (!platform) return;
+    for (const record of this.workerExecutions.values()) {
+      const task = this.taskService!.store.getTask(record.taskId);
+      if (!task || !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(task.state)) continue;
+      try {
+        if (platform.getWorkItemDetail(record.workItemId).workItem.state === 'running') {
+          platform.completeWork(record.workItemId, 'running');
+        }
+      } catch {
+        // A missing WorkItem must not stop the sweep.
+      }
+    }
   }
 
   async submit(
@@ -1446,6 +1522,17 @@ export class BossModeService {
   private async drainHeldWorkers(
     onOutcome?: (outcome: WorkerOutcome) => void,
   ): Promise<readonly WorkerOutcome[]> {
+    /*
+     * Every admission pass runs through one chain. A turn's drain and the
+     * capacity pump would otherwise both read the same `open`+`queued` worker
+     * and both start it, which duplicates the dispatch.
+     */
+    return this.serializeDrain(() => this.drainHeldWorkersNow(onOutcome));
+  }
+
+  private async drainHeldWorkersNow(
+    onOutcome?: (outcome: WorkerOutcome) => void,
+  ): Promise<readonly WorkerOutcome[]> {
     const outcomes: WorkerOutcome[] = [];
     if (!this.waitForTasks) {
       // Without awaiting, start whatever the scheduler admits right now. A later
@@ -1490,12 +1577,14 @@ export class BossModeService {
         ...this.turnAdmissionHolds,
         { workItemId: record.workItemId, projectId: action.projectId, reason: admission.reason },
       ];
-      if (admission.reason === 'model-slot-limit') {
-        // Nothing in the turn can free a model slot, so this worker needs the
-        // task-completion pump; see `drainCapacityHeld`.
-        this.capacityHeld.set(record.workerId, admission.reason);
-        this.ensureHeldWatch();
-      }
+      /*
+       * Every capacity decline needs the pump: the scheduler counts running
+       * WorkItems, and nothing else turns a held one into a running one. A
+       * model slot frees with a task; a global or project allowance frees with
+       * another WorkItem finishing, which may write no task event at all.
+       */
+      this.capacityHeld.set(record.workerId, admission.reason);
+      this.ensureHeldWatch();
       return Object.freeze({
         action,
         status: 'skipped' as const,

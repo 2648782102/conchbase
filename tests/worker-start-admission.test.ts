@@ -274,3 +274,76 @@ test('a worker held for a model slot starts when the slot frees', async () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+/**
+ * The same stranding happens on the scheduler's own limits.
+ *
+ * A worker held by `global-limit` has an open WorkItem and a queued task; the
+ * scheduler only counts *running* items, so nothing re-admits it when the
+ * other project finishes. The capacity pump has to cover every hold reason —
+ * this is the state a live project was actually stuck in.
+ */
+test('a worker held by the global work limit starts when the other project finishes', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-global-held-'));
+  let releaseFirst: (() => void) | null = null;
+  const firstReleased = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  const taskService = createTaskService(path.join(directory, 'runtime.sqlite'), {
+    magpieBaseUrl: 'http://127.0.0.1:3425',
+    defaultModel: 'fixture-model',
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/v1/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'fixture-model' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { messages?: readonly { content?: string }[] };
+      // Workers are renamed to Chinese display names, so key on the project id.
+      if (JSON.stringify(body.messages ?? '').includes('project_one')) await firstReleased;
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"worker done"},"finish_reason":null}]}\n\ndata: [DONE]\n\n',
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      );
+    }) as typeof globalThis.fetch,
+  });
+  const store = new InMemoryOrganizationStore();
+  const service = new BossModeService(store, taskService, {
+    parser: multiWorkerParser(['project_one', 'project_two']),
+    waitForTasks: false,
+    schedulerLimits: { globalActive: 1, perProjectActive: 2 },
+    sequentialWorkers: false,
+  });
+  try {
+    const result = await service.submit({ text: 'hire', idempotencyKey: 'global-held' });
+    assert.ok(
+      result.holds.some((hold) => hold.reason === 'global-limit'),
+      'the second project is held by the global limit',
+    );
+    const second = taskService.store.listTasks().find((task) => task.prompt.includes('project_two'));
+    assert.ok(second);
+    assert.equal(second!.state, 'queued');
+
+    releaseFirst!();
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && taskService.store.getTask(second!.id)?.state !== 'succeeded') {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(
+      taskService.store.getTask(second!.id)?.state,
+      'succeeded',
+      'a globally held worker must start when the other project frees its slot',
+    );
+    const secondWorkerId = store.get().workers.find((worker) => worker.projectId === 'project_two')!.id;
+    const reportDeadline = Date.now() + 5_000;
+    while (Date.now() < reportDeadline
+      && !store.get().reports.some((report) => report.workerId === secondWorkerId && report.state === 'ready')) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(
+      store.get().reports.some((report) => report.workerId === secondWorkerId && report.state === 'ready'),
+      'the woken worker reports instead of staying authorized',
+    );
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
