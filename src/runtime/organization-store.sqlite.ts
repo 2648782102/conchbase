@@ -128,6 +128,21 @@ export class SqliteOrganizationStore implements OrganizationStore {
     return new Map(rows.map((row) => [row.report_id, row.body] as const));
   }
 
+  recordAttentionText(attentionId: string, text: string): void {
+    this.database.prepare(`
+      INSERT INTO organization_attention_texts (attention_id, body, recorded_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(attention_id) DO UPDATE SET body = excluded.body
+    `).run(attentionId, text, new Date().toISOString());
+  }
+
+  attentionTexts(): ReadonlyMap<string, string> {
+    const rows = this.database.prepare(
+      'SELECT attention_id, body FROM organization_attention_texts',
+    ).all() as unknown as { attention_id: string; body: string }[];
+    return new Map(rows.map((row) => [row.attention_id, row.body] as const));
+  }
+
   recordProjectSummary(projectId: string, document: string): void {
     this.database.prepare(`
       INSERT INTO organization_project_summaries (project_id, document, recorded_at)
@@ -175,6 +190,11 @@ export function migrateOrganizationSchema(database: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS organization_project_summaries (
       project_id TEXT PRIMARY KEY,
       document TEXT NOT NULL,
+      recorded_at TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS organization_attention_texts (
+      attention_id TEXT PRIMARY KEY,
+      body TEXT NOT NULL,
       recorded_at TEXT NOT NULL
     ) STRICT;
   `);

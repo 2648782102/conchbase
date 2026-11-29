@@ -144,10 +144,18 @@ test('organization reads, attention decisions, and events expose only bounded pu
      * the reader can tell "no body" from an invented placeholder.
      */
     store.recordReportText?.('report_alpha', '抓取完成，得到三行标题。');
+    /*
+     * A request waiting on a person is unanswerable from a digest. The board
+     * needs the own words the worker asked in, so they travel beside the
+     * record the same way a report's body does.
+     */
+    store.recordAttentionText?.('attention_alpha', '需要确认是否继续抓取。');
     const session = await request(app, 'GET', '/v1/organization/session');
     assert.equal(session.statusCode, 200);
     const reported = session.json().reports.find((report: { id: string }) => report.id === 'report_alpha');
     assert.equal(reported.summary, '抓取完成，得到三行标题。');
+    const asked = session.json().attentionRequests.find((item: { id: string }) => item.id === 'attention_alpha');
+    assert.equal(asked.question, '需要确认是否继续抓取。');
 
     const attention = await request(app, 'GET', `/v1/organization/attention/${attentionId}`);
     assert.equal(attention.statusCode, 200);

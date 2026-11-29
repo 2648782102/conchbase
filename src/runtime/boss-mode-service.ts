@@ -1462,12 +1462,25 @@ export class BossModeService {
         summaryDigest,
       });
       if (needsAttention) {
+        const attentionId = `att_${reference(`${record.taskId}:attention`)}`;
+        /*
+         * The ledger keeps a digest of the question, which nobody can answer.
+         * Retain the worker's own words beside it, bounded like every other
+         * published body, so the person asked can read what is being asked.
+         */
+        try {
+          const asked = attentionQuestion(output);
+          if (asked.length > 0) this.store.recordAttentionText?.(attentionId, asked);
+        } catch {
+          // The digest stays authoritative; a missing body degrades the board,
+          // not the request.
+        }
         applyAction(this.store, {
           type: 'request_attention',
           expectedSequence: this.store.get().events.length,
           projectId: record.projectId,
           workerId: record.workerId,
-          attentionId: `att_${reference(`${record.taskId}:attention`)}`,
+          attentionId,
           questionDigest: summaryDigest,
         });
       }
@@ -1639,3 +1652,20 @@ export class BossModeService {
 }
 
 export { OrganizationIntentParseError, OrganizationValidationError, OrganizationNotFoundError };
+
+
+/**
+ * The sentence a worker asked in, from an output that begins `ATTENTION:`.
+ *
+ * A report that merely mentions the marker inside prose is not a request; only
+ * a line that opens with it is. The result is bounded and stripped of control
+ * characters before it can reach a published record.
+ * @param output - the task's full output.
+ * @returns the question text, or an empty string when the marker opens nothing.
+ */
+export function attentionQuestion(output: string): string {
+  const match = /(?:^|\n)\s*ATTENTION:\s*([\s\S]*)$/i.exec(output);
+  if (match?.[1] === undefined) return '';
+  const text = match[1].replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return text.slice(0, 600);
+}

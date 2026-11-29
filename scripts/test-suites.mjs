@@ -57,7 +57,7 @@ const SUITES = Object.freeze({
     'organization-intent-parser.test.ts', 'boss-mode-service.test.ts',
     'boss-organization-context.test.ts', 'boss-mode-http.test.ts',
     'organization-convergence.test.ts', 'organization-convergence-runtime.test.ts',
-    'organization-resume.test.ts', 'boss-memory-injection.test.ts',
+    'organization-resume.test.ts', 'attention-question.test.ts', 'boss-memory-injection.test.ts',
     'boss-memory-write.test.ts', 'boss-memory.test.ts', 'organization-intent-input.test.ts', 'worker-outcome-report.test.ts',
   ],
   'agent-chat': [

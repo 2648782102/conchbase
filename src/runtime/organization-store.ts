@@ -20,6 +20,15 @@ export interface OrganizationStore {
   recordReportText?(reportId: string, text: string): void;
   reportTexts?(): ReadonlyMap<string, string>;
   /**
+   * The words a worker asked a person in.
+   *
+   * A request carries only a digest of its question. The reader deciding how to
+   * answer needs the sentence itself, so it is retained beside the record the
+   * same way a report body is.
+   */
+  recordAttentionText?(attentionId: string, text: string): void;
+  attentionTexts?(): ReadonlyMap<string, string>;
+  /**
    * A project-level close-out summary, written once at convergence. Distinct
    * from worker report text: it describes the whole project, not one task.
    */
@@ -38,6 +47,7 @@ export function parseOrganizationLimit(value: number | undefined): number {
 export class InMemoryOrganizationStore implements OrganizationStore {
   private snapshot: OrganizationSnapshot | undefined;
   private readonly reportBodies = new Map<string, string>();
+  private readonly attentionBodies = new Map<string, string>();
   private readonly projectSummaryBodies = new Map<string, string>();
 
   constructor(conversationId = 'primary_conversation') {
@@ -79,6 +89,14 @@ export class InMemoryOrganizationStore implements OrganizationStore {
 
   reportTexts(): ReadonlyMap<string, string> {
     return new Map(this.reportBodies);
+  }
+
+  recordAttentionText(attentionId: string, text: string): void {
+    this.attentionBodies.set(attentionId, text);
+  }
+
+  attentionTexts(): ReadonlyMap<string, string> {
+    return new Map(this.attentionBodies);
   }
 
   recordProjectSummary(projectId: string, document: string): void {

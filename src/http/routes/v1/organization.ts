@@ -52,6 +52,7 @@ function publishedSession(snapshot: OrganizationSnapshot, store: OrganizationSto
    * replaced by an invented placeholder — the reader can tell the difference.
    */
   const reportTexts = store.reportTexts?.() ?? new Map<string, string>();
+  const attentionTexts = store.attentionTexts?.() ?? new Map<string, string>();
   return {
     version: ORGANIZATION_PUBLIC_CONTRACT_VERSION,
     bossSession: snapshot.bossSession,
@@ -62,7 +63,11 @@ function publishedSession(snapshot: OrganizationSnapshot, store: OrganizationSto
       const summary = reportTexts.get(report.id);
       return summary === undefined ? report : Object.freeze({ ...report, summary });
     }),
-    attentionRequests: snapshot.attentionRequests.map(attentionView),
+    attentionRequests: snapshot.attentionRequests.map((request) => {
+      const question = attentionTexts.get(request.id);
+      const view = attentionView(request);
+      return question === undefined ? view : Object.freeze({ ...view, question });
+    }),
   };
 }
 
