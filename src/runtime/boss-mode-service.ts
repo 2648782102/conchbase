@@ -170,6 +170,16 @@ export class BossModeService {
   private readonly schedulerLimits: SchedulerLimits | undefined;
   private readonly workerSliceIterations: number;
   private readonly sequentialWorkers: boolean;
+  /** Guards the capacity pump so overlapping task events drain once. */
+  private heldDrainInFlight = false;
+  private heldDrainQueued = false;
+  /**
+   * Workers whose start was declined for want of a model slot. Only these are
+   * woken by task completions: other holds (project/global limits) drain at the
+   * end of a Boss turn, and deferred workers must keep their dispatch order.
+   */
+  private readonly capacityHeld = new Map<string, string>();
+  private heldWatch: (() => void) | null = null;
   private turnAdmissionHolds: {
     readonly workItemId: string;
     readonly projectId: string;
@@ -199,6 +209,7 @@ export class BossModeService {
     this.workerSliceIterations = options.workerSliceIterations ?? 0;
     this.sequentialWorkers = options.sequentialWorkers !== false;
     this.restoreRecords();
+    this.resumeStrandedWorkers();
     this.coordinator = new OrganizationCoordinator(store, {
       listWorkState: () => this.listWorkState(),
       startWork: (workItemId, expectedState) => { this.workControl('startWork', workItemId, expectedState); },
@@ -208,6 +219,143 @@ export class BossModeService {
         this.reconcileAssignment(assignmentId, outcome);
       },
     });
+  }
+
+  /**
+   * Re-admit capacity-held workers whenever some task stops running.
+   *
+   * `admitWorkerStart` declines a start when every model slot is busy and
+   * leaves the worker authorized with a queued task. Only a slot release can
+   * make it startable again, and the release happens in a `finally` on the
+   * task's own promise — after the terminal transition was announced. A
+   * synchronous sweep would still read the old slot count and strand the
+   * worker, which is exactly what left a live project's employee queued for
+   * good. Sweeping on a later tick closes that window.
+   *
+   * The subscription exists only while something is capacity-held, so an idle
+   * Runtime keeps no listener on the task service.
+   */
+  private ensureHeldWatch(): void {
+    if (this.heldWatch) return;
+    const taskService = this.taskService;
+    if (!taskService || typeof taskService.onChange !== 'function') return;
+    this.heldWatch = taskService.onChange((taskId) => {
+      const task = taskService.store.getTask(taskId);
+      if (!task || !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(task.state)) return;
+      this.queueHeldDrain();
+    });
+  }
+
+  private stopHeldWatch(): void {
+    this.heldWatch?.();
+    this.heldWatch = null;
+  }
+
+  /**
+   * Pick up workers a previous process left authorized with a queued task.
+   *
+   * A queued task is never re-admitted when the Runtime restarts, so a drain
+   * interrupted by a shutdown used to need a fresh Boss turn to move again —
+   * and the person had already been told the employee was working. The ledger
+   * is enough to find that state, so the new process starts it.
+   */
+  private resumeStrandedWorkers(): void {
+    if (!this.taskService) return;
+    for (const record of this.workerExecutions.values()) {
+      const worker = this.store.get().workers.find((item) => item.id === record.workerId);
+      if (!worker || !['authorized', 'idle'].includes(worker.state)) continue;
+      const task = this.taskService.store.getTask(record.taskId);
+      if (!task || task.state !== 'queued') continue;
+      this.capacityHeld.set(record.workerId, 'model-slot-limit');
+    }
+    if (this.capacityHeld.size === 0) return;
+    this.ensureHeldWatch();
+    this.queueHeldDrain();
+  }
+
+  private queueHeldDrain(): void {
+    if (this.heldDrainInFlight) {
+      this.heldDrainQueued = true;
+      return;
+    }
+    this.heldDrainInFlight = true;
+    setTimeout(() => {
+      const run = this.drainCapacityHeld()
+        .catch((cause) => {
+          process.stderr.write(`[boss-mode] held worker drain failed: ${boundedError(cause)}\n`);
+        })
+        .finally(() => {
+          this.backgroundSettles.delete(run);
+          this.heldDrainInFlight = false;
+          if (!this.heldDrainQueued) return;
+          this.heldDrainQueued = false;
+          this.queueHeldDrain();
+        });
+      this.backgroundSettles.add(run);
+    }, 0);
+  }
+
+  /**
+   * Start whatever capacity-held worker now fits, and report it when it ends.
+   *
+   * A start that is still declined keeps its entry: the next terminal task
+   * releases another slot and triggers this again. A start declined for a
+   * different reason (an open attention, say) leaves the entry to the normal
+   * turn path instead of holding a listener forever.
+   */
+  private async drainCapacityHeld(): Promise<void> {
+    if (this.capacityHeld.size === 0) {
+      this.stopHeldWatch();
+      return;
+    }
+    /*
+     * Admission records why a start was held for the turn that asked. This
+     * pump runs outside any turn, so its probes must not answer for the next
+     * one; keep the turn's list as it was across the sweep.
+     */
+    const turnHolds = this.turnAdmissionHolds;
+    try {
+      await this.drainCapacityHeldNow();
+    } finally {
+      this.turnAdmissionHolds = turnHolds;
+    }
+  }
+
+  private async drainCapacityHeldNow(): Promise<void> {
+    const report = (outcome: WorkerOutcome) => this.onWorkerOutcome?.(outcome);
+    const admitted: WorkerExecutionRecord[] = [];
+    for (const workerId of [...this.capacityHeld.keys()]) {
+      const record = this.workerExecutions.get(workerId);
+      if (!record) {
+        this.capacityHeld.delete(workerId);
+        continue;
+      }
+      if (this.tryStartHeldWorker(record)) {
+        this.capacityHeld.delete(workerId);
+        admitted.push(record);
+        continue;
+      }
+      const task = this.taskService?.store.getTask(record.taskId);
+      const blocked = this.store.get().attentionRequests.some((request) =>
+        request.state === 'open' && request.projectId === record.projectId);
+      const admission = this.admitWorkerStart(record.workItemId, record.projectId);
+      /*
+       * Keep waiting only when capacity is still the reason. Anything else —
+       * an open attention, a task that moved on, or a failure the pump cannot
+       * fix — belongs to the next Boss turn, which can say what happened.
+       */
+      if (blocked || task === null || task === undefined || task.state !== 'queued'
+        || admission.admitted || admission.reason !== 'model-slot-limit') {
+        this.capacityHeld.delete(workerId);
+      }
+    }
+    /*
+     * Wait for what this pump started even when Boss turns do not wait: the
+     * whole point is to turn a declined start into a written outcome. Nothing
+     * else observes these tasks, so skipping the wait loses their report.
+     */
+    if (admitted.length > 0) await this.collectWorkerOutcomes(admitted, report);
+    if (this.capacityHeld.size === 0) this.stopHeldWatch();
   }
 
   async submit(
@@ -1237,6 +1385,7 @@ export class BossModeService {
     });
     const execution = this.ensureWorkItem(start as Extract<OrganizationAction, { type: 'start_worker' }>);
     if (execution.status !== 'dispatched') return false;
+    this.capacityHeld.delete(record.workerId);
     // A resumed slice on the same task id is a new outcome; allow it
     // to be reported instead of being deduplicated as a repeated submit.
     this.outcomeByTaskId.delete(record.taskId);
@@ -1341,6 +1490,12 @@ export class BossModeService {
         ...this.turnAdmissionHolds,
         { workItemId: record.workItemId, projectId: action.projectId, reason: admission.reason },
       ];
+      if (admission.reason === 'model-slot-limit') {
+        // Nothing in the turn can free a model slot, so this worker needs the
+        // task-completion pump; see `drainCapacityHeld`.
+        this.capacityHeld.set(record.workerId, admission.reason);
+        this.ensureHeldWatch();
+      }
       return Object.freeze({
         action,
         status: 'skipped' as const,
@@ -1348,6 +1503,7 @@ export class BossModeService {
       });
     }
     try {
+      this.capacityHeld.delete(record.workerId);
       // A worker that already ran has a terminal WorkItem. Starting it again
       // must bind a fresh WorkItem and task instead of replaying a finished one.
       const rebound = this.rebindIfTerminal(record, action.projectId);

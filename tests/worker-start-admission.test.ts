@@ -194,3 +194,83 @@ test('mixed project limits hold some workers while admitting others', async () =
     true,
   );
 });
+
+/**
+ * A start declined for want of a model slot used to be final.
+ *
+ * The turn returns while the blocker still holds the only slot, leaving the
+ * worker authorized with a queued task. Releasing the slot must start it
+ * without another Boss turn — in a live project the Boss had already told the
+ * person the employee was working, and nothing ever moved.
+ */
+test('a worker held for a model slot starts when the slot frees', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-capacity-held-'));
+  let releaseBlocker: (() => void) | null = null;
+  const blockerReleased = new Promise<void>((resolve) => { releaseBlocker = resolve; });
+  const taskService = createTaskService(path.join(directory, 'runtime.sqlite'), {
+    magpieBaseUrl: 'http://127.0.0.1:3425',
+    defaultModel: 'fixture-model',
+    maxConcurrentTasks: 1,
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/v1/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'fixture-model' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { messages?: readonly { content?: string }[] };
+      if (JSON.stringify(body.messages ?? '').includes('blocker')) {
+        await blockerReleased;
+      }
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"worker done"},"finish_reason":null}]}\n\ndata: [DONE]\n\n',
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      );
+    }) as typeof globalThis.fetch,
+  });
+  const store = new InMemoryOrganizationStore();
+  const service = new BossModeService(store, taskService, {
+    parser: multiWorkerParser(['project_capacity']),
+    waitForTasks: false,
+    schedulerLimits: { globalActive: 8, perProjectActive: 8 },
+    sequentialWorkers: false,
+  });
+  try {
+    const blocker = taskService.createTask({ prompt: 'blocker', model: 'fixture-model' });
+    taskService.startTask(blocker.id);
+    for (let attempt = 0; attempt < 100 && taskService.availableModelSlots > 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(taskService.availableModelSlots, 0);
+
+    const result = await service.submit({ text: 'hire', idempotencyKey: 'capacity-held' });
+    assert.ok(result.holds.some((hold) => hold.reason === 'model-slot-limit'), 'the start is held for capacity');
+    const workerTask = taskService.store.listTasks().find((task) => task.prompt.includes('project_capacity'));
+    assert.ok(workerTask, 'the held worker still has a task bound');
+    assert.equal(workerTask!.state, 'queued');
+    assert.equal(store.get().workers[0]?.state, 'authorized');
+
+    releaseBlocker!();
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && taskService.store.getTask(workerTask!.id)?.state !== 'succeeded') {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(
+      taskService.store.getTask(workerTask!.id)?.state,
+      'succeeded',
+      'a held worker must start once capacity is released',
+    );
+    const workerId = store.get().workers[0]!.id;
+    const reportDeadline = Date.now() + 5_000;
+    while (Date.now() < reportDeadline
+      && !store.get().reports.some((report) => report.workerId === workerId && report.state === 'ready')) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(
+      store.get().reports.some((report) => report.workerId === workerId && report.state === 'ready'),
+      'the background run writes its report instead of leaving the person with a promise',
+    );
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
