@@ -98,6 +98,9 @@ export class SqliteOrganizationStore implements OrganizationStore {
       return next;
     } catch (cause) {
       if (ownsTransaction) this.database.exec('ROLLBACK');
+      if (String(cause).includes('UNIQUE constraint failed')) {
+        process.stderr.write(`[seqclash] action=${action.type} expected=${(action as { expectedSequence?: number }).expectedSequence} max=${this.database.prepare('SELECT COALESCE(MAX(sequence),0) AS m FROM organization_actions').get()?.m} tx=${ownsTransaction}\n`);
+      }
       throw cause;
     }
   }
