@@ -303,9 +303,17 @@ const scenarios = [
       if (turn.state !== 'replied') {
         return { passed: false, reason: `turn ended ${turn.state}: ${turn.error ?? '(no error text)'}` };
       }
-      const settled = await settleWorkers(base);
+      // The failure surfaces as a report, which lands after the Boss's turn.
+      let settled = await settleWorkers(base);
+      let reports = settled?.reports ?? [];
+      const deadline = Date.now() + 180_000;
+      const delivered = () => reports.filter((report) => ['ready', 'attention', 'failed'].includes(report.state)).length > 0;
+      while (Date.now() < deadline && !delivered()) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        settled = await settleWorkers(base);
+        reports = settled?.reports ?? [];
+      }
       const written = readWorkspace(workspace, 'data/value.txt');
-      const reports = (settled?.reports ?? []);
       const reportedFailure = reports.some((report) => report.state === 'failed')
         || /(无法|失败|不是有效|invalid|cannot|解析)/i.test(turn.body);
       if (written !== null && !reportedFailure) {
