@@ -610,6 +610,7 @@ export class BossModeService {
       && submission.source === 'agent-chat'
       && requestsImmediateExecution(submission.text)) {
       const dispatched = this.dispatchExistingWorker(submission.text);
+      process.stderr.write(`[boss] backstop matched=${Boolean(dispatched)} exec=${JSON.stringify(dispatched?.executions.map((e)=>[e.action.type,e.status,e.detail]))}\n`);
       if (dispatched) {
         const accepted: BossModeSubmitResult = Object.freeze({
           version: BOSS_MODE_SERVICE_VERSION,
