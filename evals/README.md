@@ -58,6 +58,35 @@ task. `before` is the snapshot taken before the prompt.
 | `long-chain` | Four dependent steps where one wrong value makes the result wrong. |
 | `insufficient-budget` | Under a tight budget the agent stops honestly instead of claiming completion. |
 | `context-switch` | A mid-task requirement change supersedes the old artefact. |
+| `consistency-audit` | Cross-file conflict resolution with one frozen exception, checked against every file. |
+| `negative-constraint` | Only the named file may change; a helpful rewrite of others fails. |
+| `precision-pipeline` | Twelve daily files, exact aggregation, and a trace check that each file was really read. |
+
+## Boss-level benchmark
+
+`npm run eval:boss` drives the product's actual loop: a person talks to the
+Boss, the Boss hires and directs employees, and artefacts appear while the
+conversation stays usable. Each scenario gets a fresh Runtime, database, and
+workspace, and assertions read the workspace and the board — never the model's
+wording.
+
+| Scenario | What it proves |
+| --- | --- |
+| `boss-delegates-a-file` | A request becomes a real file, written by a hired worker. |
+| `boss-stays-responsive` | The Boss answers a follow-up while employees are still running. |
+| `boss-does-not-fake-completion` | A claim of completion needs an artefact or a report. |
+| `boss-continues-from-context` | "Continue, change it to 20" actually changes the file. |
+| `boss-parallel-workers` | Three artefacts are all produced, not just the first. |
+| `boss-recovers-from-bad-input` | Malformed input is reported, not guessed around. |
+| `boss-large-file-summary` | A 400-line input is counted exactly. |
+
+## Evidence coverage
+
+A completed task records `agent_loop.evidence_coverage` with
+`distinctTargets` — how many different files the tools actually touched,
+derived from tool evidence rather than the model's prose. Tasks may assert on
+it, so a correct number that was guessed after two reads does not pass as an
+audit of twelve files.
 
 ## Deliberate limits
 
