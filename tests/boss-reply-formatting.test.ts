@@ -55,3 +55,16 @@ test('still denies both capabilities when neither is connected', () => {
   assert.match(out, /没有本机文件读取能力/);
   assert.match(out, /没有联网读取能力/);
 });
+
+/**
+ * A revised requirement is still a request to act.
+ *
+ * "改主意了：写成 final.txt 并删掉 out.txt" was answered with a plan and no
+ * dispatch, so the change never happened while the Boss said it had.
+ */
+test('a revised requirement counts as an execution request', async () => {
+  const { requestsImmediateExecution } = await import('../src/runtime/organization-intent-parser.js');
+  assert.equal(requestsImmediateExecution('改主意了：不要 out.txt 了，把同样内容写成 data/final.txt，并删掉 data/out.txt。'), true);
+  assert.equal(requestsImmediateExecution('改成 data/final.txt 并删除旧的'), true);
+  assert.equal(requestsImmediateExecution('你好，最近怎么样'), false);
+});

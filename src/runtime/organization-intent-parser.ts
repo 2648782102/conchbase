@@ -403,7 +403,13 @@ export function requestsImmediateExecution(text: string): boolean {
     .test(normalized)
     || /(?:必须|务必)[^。！？\n]{0,6}(?:现在|立刻|立即)?[^。！？\n]{0,4}(?:执行|做|跑)/
       .test(normalized)
-    || /(?:重新?(?:跑|执行)|再跑|重跑|再执行|再试|继续)/.test(normalized);
+    || /(?:重新?(?:跑|执行)|再跑|重跑|再执行|再试|继续)/.test(normalized)
+    /*
+     * A revised requirement is still a request to act. Without this, "改主意了：
+     * 写成 final.txt 并删掉 out.txt" could be answered with a plan and no
+     * dispatch, leaving the person waiting for a change that never happens.
+     */
+    || /(?:改主意|改成|改为|不要.{0,12}了|换成|并删)/.test(normalized);
 }
 
 const parseStructuredResult = parseStructuredOrganizationResult;
