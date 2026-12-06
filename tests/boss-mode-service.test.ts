@@ -1586,11 +1586,15 @@ test('an explicit execution request dispatches even when the model emits no acti
             relay: 'hired',
           });
         }
-        // The failure shape: a confident reply and no action at all.
+        // The failure shape: a confident reply plus bookkeeping only, which is
+        // what a live model actually emitted.
         return Object.freeze({
           version: 1 as const,
           intentId: input.intentId,
-          actions: Object.freeze([]),
+          actions: Object.freeze([parseOrganizationAction({
+            type: 'record_intent', expectedSequence: 0, projectId: 'project_b',
+            intentId: input.intentId, bodyDigest: 'sha256:x', actionCount: 0,
+          })]),
           relay: '已在安排执行，结果会作为通知回到本会话。',
         });
       },

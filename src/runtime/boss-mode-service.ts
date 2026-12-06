@@ -606,11 +606,17 @@ export class BossModeService {
      * promise that nothing will fulfil. Only an explicit execution request
      * qualifies; ordinary chat keeps the plain-reply path.
      */
-    if (direct.actions.length === 0
+    /*
+     * "No useful action" also includes a plan of only `record_intent`, which is
+     * bookkeeping rather than work. Checking for zero actions let that shape
+     * slip past the backstop and ship the promise anyway.
+     */
+    const dispatchless = !direct.actions.some((action) =>
+      action.type === 'create_agent' || action.type === 'start_worker' || action.type === 'resume_worker');
+    if (dispatchless
       && submission.source === 'agent-chat'
       && requestsImmediateExecution(submission.text)) {
       const dispatched = this.dispatchExistingWorker(submission.text);
-      process.stderr.write(`[boss] backstop matched=${Boolean(dispatched)} exec=${JSON.stringify(dispatched?.executions.map((e)=>[e.action.type,e.status,e.detail]))}\n`);
       if (dispatched) {
         const accepted: BossModeSubmitResult = Object.freeze({
           version: BOSS_MODE_SERVICE_VERSION,
