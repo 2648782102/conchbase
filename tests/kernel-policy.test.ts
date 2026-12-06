@@ -6,6 +6,8 @@ import {
   decidePolicy,
   isPermissionLevel,
   scopeToolSet,
+  minimumLevelForTool,
+  toolVisibleAtLevel,
   type ActionEffect,
   type PermissionLevel,
   type PolicyRequest,
@@ -159,4 +161,17 @@ test('a grant of one kind never authorizes the other, even with the same name', 
   ]);
   assert.deepEqual(result.allowed, [], 'the skill grant must not authorize the tool');
   assert.deepEqual(result.skills, ['review']);
+});
+
+test('tool risk levels are a kernel decision, not a runtime guess', () => {
+  assert.equal(minimumLevelForTool({ id: 'workspace_read', sideEffect: 'read' }), 'strict');
+  assert.equal(minimumLevelForTool({ id: 'workspace_write', sideEffect: 'write' }), 'standard');
+  assert.equal(minimumLevelForTool({ id: 'git_push', sideEffect: 'external' }), 'trusted');
+  assert.equal(minimumLevelForTool({ id: 'test_run', sideEffect: 'read' }), 'trusted');
+  assert.equal(minimumLevelForTool({ id: 'clipboard_read', sideEffect: 'read' }), 'standard');
+
+  assert.equal(toolVisibleAtLevel('strict', { id: 'workspace_write', sideEffect: 'write' }), false);
+  assert.equal(toolVisibleAtLevel('standard', { id: 'workspace_write', sideEffect: 'write' }), true);
+  assert.equal(toolVisibleAtLevel('standard', { id: 'git_push', sideEffect: 'external' }), false);
+  assert.equal(toolVisibleAtLevel('trusted', { id: 'git_push', sideEffect: 'external' }), true);
 });

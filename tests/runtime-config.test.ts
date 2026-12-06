@@ -13,7 +13,7 @@ test('uses loopback defaults', () => {
     executionMode: 'restricted',
     permissionLevel: 'standard',
     workspaceRoot: process.cwd(),
-    loopBudget: { maxIterations: 6, maxToolCallsPerTurn: 4, deadlineMs: 120_000 },
+    loopBudget: { maxIterations: 12, maxToolCallsPerTurn: 4, deadlineMs: 120_000 },
     workerSliceIterations: 0,
     projectIdleMs: 30 * 60 * 1000,
     globalActiveWork: 8,
@@ -37,7 +37,7 @@ test('accepts configured loopback host and decimal port', () => {
       executionMode: 'restricted',
       permissionLevel: 'standard',
       workspaceRoot: process.cwd(),
-      loopBudget: { maxIterations: 6, maxToolCallsPerTurn: 4, deadlineMs: 120_000 },
+      loopBudget: { maxIterations: 12, maxToolCallsPerTurn: 4, deadlineMs: 120_000 },
       workerSliceIterations: 0,
       projectIdleMs: 30 * 60 * 1000,
       globalActiveWork: 8,
@@ -84,7 +84,7 @@ test('accepts operator loop budgets within the documented ranges', () => {
   }).loopBudget;
   assert.deepEqual(budget, { maxIterations: 30, maxToolCallsPerTurn: 8, deadlineMs: 600_000 });
   assert.deepEqual(loadRuntimeConfig({}).loopBudget, {
-    maxIterations: 6,
+    maxIterations: 12,
     maxToolCallsPerTurn: 4,
     deadlineMs: 120_000,
   });
@@ -110,6 +110,32 @@ test('rejects non-loopback hosts', () => {
     () => loadRuntimeConfig({ CONCHBASE_HOST: '0.0.0.0' }),
     /loopback binding/,
   );
+});
+
+test('search URL is absent by default and validated when configured', () => {
+  assert.equal(loadRuntimeConfig({}).searchUrl, undefined);
+  assert.equal(loadRuntimeConfig({ CONCHBASE_SEARCH_URL: '' }).searchUrl, undefined);
+  assert.equal(
+    loadRuntimeConfig({ CONCHBASE_SEARCH_URL: 'http://127.0.0.1:4319/search' }).searchUrl,
+    'http://127.0.0.1:4319/search',
+  );
+  for (const value of [
+    'https://example.com/search',
+    'http://user:pass@127.0.0.1:4319/search',
+    'not-a-url',
+  ]) {
+    assert.throws(() => loadRuntimeConfig({ CONCHBASE_SEARCH_URL: value }), /CONCHBASE_SEARCH_URL/);
+  }
+  assert.throws(
+    () => loadRuntimeConfig({ CONCHBASE_SEARCH_URL: 42 as never }),
+    /CONCHBASE_SEARCH_URL/,
+  );
+});
+
+test('document tools are disabled unless explicitly enabled', () => {
+  assert.equal(loadRuntimeConfig({}).enableDocumentTools, undefined);
+  assert.equal(loadRuntimeConfig({ CONCHBASE_ENABLE_DOCUMENT_TOOLS: '0' }).enableDocumentTools, undefined);
+  assert.equal(loadRuntimeConfig({ CONCHBASE_ENABLE_DOCUMENT_TOOLS: '1' }).enableDocumentTools, true);
 });
 
 test('rejects invalid ports before the server starts', () => {
@@ -248,4 +274,24 @@ test('the prompt budget can be capped by the operator', () => {
     /CONCHBASE_CONTEXT_TOKENS/,
     'a window too small to hold any prompt is refused',
   );
+});
+
+
+test('developer tools and test commands are opt-in and bounded', () => {
+  assert.equal(loadRuntimeConfig({}).enableDeveloperTools, undefined);
+  const config = loadRuntimeConfig({
+    CONCHBASE_ENABLE_DEVELOPER_TOOLS: '1',
+    CONCHBASE_TEST_COMMANDS: JSON.stringify([{ id: 'check', command: 'npm', args: ['test'], cwd: '.' }]),
+  });
+  assert.equal(config.enableDeveloperTools, true);
+  assert.equal(config.testCommands?.[0]?.id, 'check');
+  assert.throws(() => loadRuntimeConfig({ CONCHBASE_TEST_COMMANDS: '{' }), /CONCHBASE_TEST_COMMANDS/);
+});
+
+test('web search has its own operator flag', () => {
+  assert.equal(loadRuntimeConfig({}).enableSearchTools, undefined);
+  assert.equal(loadRuntimeConfig({
+    CONCHBASE_ENABLE_SEARCH_TOOLS: '1',
+    CONCHBASE_SEARCH_URL: 'http://127.0.0.1:4319/search?q={query}',
+  }).enableSearchTools, true);
 });

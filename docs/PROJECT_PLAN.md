@@ -317,9 +317,43 @@ coding model does not redo finished work.
   private networks, one request per call, 64 KiB raw body, 8k characters by
   default (20k hard cap), and 10 links by default (25 hard cap); the Runtime
   task loop still bounds iterations and tool calls per turn.
-  Calendar, email, search, and trackers stay blocked until each has an owner,
-  credential boundary, rate limit, recovery path, audit evidence, and disable
-  path.
+  The search family is the third integration slice. `web_search` uses a
+  credential-free loopback backend configured by the operator, reuses the
+  bounded HTTP boundary with a trusted first hop, caps queries and results,
+  deduplicates and labels results as untrusted data, and is disabled when
+  `CONCHBASE_SEARCH_URL` is absent. `search_workspace` and `find_files` are
+  additive bounded local reads; `text_search` is unchanged. Owner: the Runtime
+  tool layer. Audit evidence comes from the existing side-effect ledger;
+  `CONCHBASE_ENABLE_HTTP_TOOLS=0` disables the network tool. Calendar, email,
+  and trackers stay blocked until each has an owner, credential boundary,
+  rate limit, recovery path, audit evidence, and disable path.
+
+  The document family is the fourth integration slice. `document_read`,
+  `document_info`, and `archive_list` are operator-gated with
+  `CONCHBASE_ENABLE_DOCUMENT_TOOLS=1`, never auto-granted to presets or default
+  workers, and bounded to workspace text and structural ZIP/Office inspection.
+  Owner: Runtime tool layer. No credential is required; existing approval and
+  side-effect ledgers provide audit evidence for reads; disabling the flag
+  removes the whole family. PDF text extraction stays gated on an approved
+  parser dependency or checked local binary.
+
+  The local-time family is the fifth integration slice. Its eight calendar and
+  reminder tools are operator-gated with `CONCHBASE_ENABLE_LOCAL_TIME_TOOLS=1`,
+  never auto-granted to presets or default workers, and persist in the Runtime
+  database with idempotency keys and tombstones. Owner: Runtime tool layer. No
+  credential is required, side effects use the existing approval and ledger,
+  and disabling the flag removes the whole family.
+
+  The local-drafts family is the sixth integration slice. Its eight mail and
+  message draft tools are operator-gated with
+  `CONCHBASE_ENABLE_LOCAL_DRAFTS_TOOLS=1`, never auto-granted, persist in the
+  Runtime database with idempotency keys and tombstones, and never send or
+  contact an external account. Owner: Runtime tool layer.
+
+  The personal-knowledge family is the seventh integration slice. Its memory
+  and project tools are operator-gated with
+  `CONCHBASE_ENABLE_KNOWLEDGE_TOOLS=1`, route through existing Runtime memory
+  and organization services, and never expose a second state schema.
 
 ## Current next task
 
@@ -440,6 +474,16 @@ base URL, credential, and model catalog through
 when unconfigured (`tests/provider-routing.test.ts`). What remains is a live
 run against an actual endpoint; the adapter has only been exercised against a
 local fixture gateway.
+
+The developer-workflow family is the eighth integration slice. Its bounded
+patch and fixed-command tools are operator-gated with
+`CONCHBASE_ENABLE_DEVELOPER_TOOLS=1`, use digest confirmation and an argv
+allowlist, and never expose arbitrary shell execution.
+
+  The local-device family is the ninth integration slice. Its coarse system
+  info, notification, and clipboard tools are operator-gated with
+  `CONCHBASE_ENABLE_DEVICE_TOOLS=1`, use injected adapters, and fail closed
+  without OS consent. Screenshots remain a separate future slice.
 
 The next slice is that live contract check, or one focused hardening item from
 `CURRENT_STATE.md`. Pick a Phase 7 integration only after naming its owner,

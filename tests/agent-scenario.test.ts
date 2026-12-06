@@ -128,9 +128,11 @@ test('the loop stops at its iteration budget instead of running forever', async 
     ],
   });
   try {
-    assert.equal(run.state, 'failed', 'a non-terminating loop must fail, not hang');
-    assert.match(run.error ?? '', /iterations/i);
-    // It must have stopped at the budget, not spun.
+    // A non-terminating loop must stop and never claim success. It now stops by
+    // yielding at the budget boundary (interrupted, resumable) instead of
+    // failing outright, so the budget itself is what this test pins down.
+    assert.ok(['interrupted', 'failed'].includes(run.state), `unexpected ${run.state}`);
+    assert.equal(run.state, 'interrupted', 'the budget boundary yields rather than hangs');
     assert.ok(run.requests.length <= 3, `expected at most 3 model calls, saw ${run.requests.length}`);
   } finally {
     run.cleanup();

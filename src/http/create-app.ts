@@ -41,6 +41,7 @@ export interface CreateAppOptions {
   agentChatService?: AgentChatService;
   workerCapabilityGrants?: () => readonly CapabilityGrant[];
   config?: RuntimeConfig;
+  toolCatalogProvider?: Parameters<typeof registerRuntimeRoute>[14];
 }
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -133,6 +134,12 @@ export function createApp(options: CreateAppOptions = {}) {
         perProjectActiveWork: options.config.perProjectActiveWork,
       }
       : undefined,
+    options.toolCatalogProvider,
+    /*
+     * The workspace index route is registered only with a workspace root, so
+     * the capability must follow the same condition. Publishing it from a flag
+     * alone told a client the route existed when it did not.
+     */
     Boolean(options.config?.workspaceRoot),
   );
   registerConfigurationRoutes(app, options.taskService);

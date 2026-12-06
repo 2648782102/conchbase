@@ -19,6 +19,9 @@ export interface TaskRow {
   readonly agent_revision_id: string | null;
   readonly provider_id: string | null;
   readonly model_id: string | null;
+  readonly input_tokens: number | null;
+  readonly output_tokens: number | null;
+  readonly model_duration_ms: number | null;
 }
 
 export interface EventRow {

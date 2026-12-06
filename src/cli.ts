@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { loadRuntimeConfig } from './config/runtime-config.js';
 import { createApp } from './http/create-app.js';
@@ -9,6 +10,8 @@ import { IsolatedExecutionService } from './runtime/isolated-execution.js';
 import { PrimaryConversationService } from './runtime/primary-conversation.js';
 import { MagpieModelCatalog } from './runtime/model-catalog.js';
 import { createTaskService } from './runtime/task-service.js';
+import { createMacOsDeviceAdapters } from './runtime/device-tools.js';
+import { SqliteTaskStore } from './runtime/task-store.js';
 import {
   createOpenAiCompatibleBossConversationParser,
   createOpenAiCompatibleOrganizationIntentParser,
@@ -20,6 +23,11 @@ import { AgentChatService, BOSS_AGENT_ID } from './runtime/agent-chat.js';
 import { createOpenAiCompatibleMemoryReviewer } from './runtime/memory-review.js';
 import { AgentChatMemory, createOpenAiCompatibleMemoryProposer } from './runtime/agent-chat-memory.js';
 import { createScheduleRunner } from './runtime/schedule-runner.js';
+import { createLocalTimeDueRunner } from './runtime/local-time-due.js';
+import { createPdfExtractor } from './runtime/pdf-text.js';
+import { createProviderVision } from './runtime/image-tools.js';
+import { createOutboxSender } from './runtime/outbox-sender.js';
+import { OpenAiChatCompletionsProvider } from './runtime/magpie-provider.js';
 import { createOpenAiCompatibleSummarizer } from './runtime/context-summary.js';
 import { createAutomaticBackup } from './runtime/automatic-backup.js';
 import { assertSupportedNode } from './runtime/node-version.js';
@@ -206,17 +214,49 @@ async function main(argv: readonly string[]): Promise<void> {
     mkdirSync(path.dirname(config.databasePath), { recursive: true });
     // Tools cannot read a root that does not exist yet.
     mkdirSync(config.workspaceRoot, { recursive: true });
+    const sharedStore = new SqliteTaskStore(config.databasePath);
     const toolRuntime = await createToolRuntime({
       root: config.workspaceRoot,
+      ...(config.permissionLevel ? { permissionLevel: config.permissionLevel } : {}),
       ...(config.mcpConfigPath ? { mcpConfigPath: config.mcpConfigPath } : {}),
   ...(config.skillsDirectory ? { skillsDirectory: config.skillsDirectory } : {}),
   ...(config.pluginsDirectory ? { pluginsDirectory: config.pluginsDirectory } : {}),
   ...(config.allowToolWrites ? { allowWrites: true } : {}),
   ...(config.enableGitTools ? { enableGit: true } : {}),
       ...(config.enableHttpTools ? { enableHttp: true } : {}),
+      ...(config.searchUrl ? { searchUrl: config.searchUrl, enableSearchTools: true } : {}),
+      ...(config.enableDocumentTools ? {
+        enableDocuments: true,
+        ...(config.pdfExtractor ? { pdf: createPdfExtractor(config.pdfExtractor) } : {}),
+      } : {}),
+      ...(config.enableImageTools ? {
+        enableImageTools: true,
+        vision: createProviderVision({
+          provider: new OpenAiChatCompletionsProvider({
+            baseUrl: config.magpieBaseUrl,
+            model: config.defaultModel,
+            ...(config.magpieAppKey ? { appKey: config.magpieAppKey } : {}),
+          }),
+        }),
+      } : {}),
+      ...(config.enableLocalTimeTools ? { enableLocalTimeTools: true, localTimeStore: sharedStore.localTime } : {}),
+      ...(config.enableLocalDraftsTools ? { enableLocalDraftsTools: true, draftStore: sharedStore.drafts } : {}),
+      ...(config.enableLocalDraftsTools && config.draftOutboxDirectory ? {
+        draftSender: createOutboxSender({ directory: config.draftOutboxDirectory }),
+      } : {}),
+      ...(config.enableKnowledgeTools ? {
+        enableKnowledgeTools: true,
+        memoryStore: sharedStore.memory,
+        organizationSnapshot: () => sharedStore.organization.get(),
+      } : {}),
+      ...(config.enableDeveloperTools ? { enableDeveloperTools: true, testCommands: config.testCommands } : {}),
+      ...(config.enableDeviceTools ? {
+        enableDeviceTools: true,
+        ...(process.platform === 'darwin' ? { deviceAdapters: createMacOsDeviceAdapters() } : {}),
+      } : {}),
       ...(config.allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
     });
-    const service = createTaskService(config.databasePath, {
+    const service = createTaskService(sharedStore, {
       magpieBaseUrl: config.magpieBaseUrl,
       ...(config.magpieAppKey ? { magpieAppKey: config.magpieAppKey } : {}),
       ...(config.providerEndpoints ? { providers: config.providerEndpoints } : {}),
@@ -319,6 +359,7 @@ async function main(argv: readonly string[]): Promise<void> {
     const app = createApp({
       taskService: service,
       config,
+      toolCatalogProvider: toolRuntime.tools,
       bossModeService: bossMode,
       agentChatService: agentChat,
       executionService,
@@ -357,6 +398,41 @@ async function main(argv: readonly string[]): Promise<void> {
       taskService: service,
     });
     scheduleRunner.start();
+    /*
+     * Reminders and calendar events need a clock too. Without this loop a stored
+     * due time is only a note; the Runtime never speaks. Each tick announces at
+     * most once per item and leaves a failed announcement unfired for retry.
+     */
+    const osNotifier = config.enableDeviceTools && process.platform === 'darwin'
+      ? async (body: string) => { await createMacOsDeviceAdapters().notify?.('Conchbase 提醒', body.slice(0, 400)); }
+      : undefined;
+    const localTimeDue = config.enableLocalTimeTools
+      ? createLocalTimeDueRunner({
+        store: sharedStore.localTime,
+        notify: async (body) => {
+          const listed = await agentChat.listConversations(50);
+          const conversationId = listed.conversations.find((conversation) => conversation.agentId === BOSS_AGENT_ID)?.id;
+          if (conversationId) {
+            agentChat.announceBossNotice({
+              conversationId,
+              body,
+              idempotencyKey: `local-time:${createHash('sha256').update(body).digest('hex').slice(0, 16)}`,
+            });
+            return;
+          }
+          /*
+           * No Boss conversation yet. Dropping the reminder here would make a
+           * due item silently disappear, which is worse than a plain OS
+           * notification: the user still needs to be told.
+           */
+          await osNotifier?.(body);
+        },
+      })
+      : null;
+    const dueTimer = localTimeDue
+      ? setInterval(() => { void localTimeDue.runOnce(); }, 30_000)
+      : null;
+    dueTimer?.unref?.();
     for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       process.once(signal, () => {
         void (async () => {
@@ -364,6 +440,7 @@ async function main(argv: readonly string[]): Promise<void> {
           // mid-backup would otherwise leave a half-written file behind.
           await automaticBackup?.stop();
           scheduleRunner.stop();
+          if (dueTimer) clearInterval(dueTimer);
           convergence.stop();
           // SSE streams can hold the listener open, and a tool call can be
           // mid-flight. Both are bounded so a stuck client cannot turn a stop
@@ -401,17 +478,49 @@ async function main(argv: readonly string[]): Promise<void> {
 
   mkdirSync(path.dirname(config.databasePath), { recursive: true });
   mkdirSync(config.workspaceRoot, { recursive: true });
+  const sharedStore = new SqliteTaskStore(config.databasePath);
   const toolRuntime = await createToolRuntime({
     root: config.workspaceRoot,
+    ...(config.permissionLevel ? { permissionLevel: config.permissionLevel } : {}),
     ...(config.mcpConfigPath ? { mcpConfigPath: config.mcpConfigPath } : {}),
   ...(config.skillsDirectory ? { skillsDirectory: config.skillsDirectory } : {}),
   ...(config.pluginsDirectory ? { pluginsDirectory: config.pluginsDirectory } : {}),
   ...(config.allowToolWrites ? { allowWrites: true } : {}),
   ...(config.enableGitTools ? { enableGit: true } : {}),
       ...(config.enableHttpTools ? { enableHttp: true } : {}),
+      ...(config.searchUrl ? { searchUrl: config.searchUrl, enableSearchTools: true } : {}),
+      ...(config.enableDocumentTools ? {
+        enableDocuments: true,
+        ...(config.pdfExtractor ? { pdf: createPdfExtractor(config.pdfExtractor) } : {}),
+      } : {}),
+      ...(config.enableImageTools ? {
+        enableImageTools: true,
+        vision: createProviderVision({
+          provider: new OpenAiChatCompletionsProvider({
+            baseUrl: config.magpieBaseUrl,
+            model: config.defaultModel,
+            ...(config.magpieAppKey ? { appKey: config.magpieAppKey } : {}),
+          }),
+        }),
+      } : {}),
+      ...(config.enableLocalTimeTools ? { enableLocalTimeTools: true, localTimeStore: sharedStore.localTime } : {}),
+      ...(config.enableLocalDraftsTools ? { enableLocalDraftsTools: true, draftStore: sharedStore.drafts } : {}),
+      ...(config.enableLocalDraftsTools && config.draftOutboxDirectory ? {
+        draftSender: createOutboxSender({ directory: config.draftOutboxDirectory }),
+      } : {}),
+      ...(config.enableKnowledgeTools ? {
+        enableKnowledgeTools: true,
+        memoryStore: sharedStore.memory,
+        organizationSnapshot: () => sharedStore.organization.get(),
+      } : {}),
+      ...(config.enableDeveloperTools ? { enableDeveloperTools: true, testCommands: config.testCommands } : {}),
+      ...(config.enableDeviceTools ? {
+        enableDeviceTools: true,
+        ...(process.platform === 'darwin' ? { deviceAdapters: createMacOsDeviceAdapters() } : {}),
+      } : {}),
       ...(config.allowPrivateNetworks ? { allowPrivateNetworks: true } : {}),
   });
-  const service = createTaskService(config.databasePath, {
+  const service = createTaskService(sharedStore, {
     magpieBaseUrl: config.magpieBaseUrl,
     ...(config.magpieAppKey ? { magpieAppKey: config.magpieAppKey } : {}),
     ...(config.providerEndpoints ? { providers: config.providerEndpoints } : {}),

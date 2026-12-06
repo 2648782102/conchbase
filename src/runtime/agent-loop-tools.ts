@@ -131,9 +131,34 @@ export async function drainToolCalls(
         continue;
       case 'failed':
         context.recordFailed(task, iteration, call.name, outcome.code);
-        messages.push({ role: 'tool', toolCallId: call.id, content: `error: ${outcome.code}` });
+        // A bare code tells the model something broke, not what to do. The hint
+        // is bounded and tool-agnostic, so it cannot smuggle instructions in.
+        messages.push({
+          role: 'tool',
+          toolCallId: call.id,
+          content: `error: ${outcome.code}\nnext: ${recoveryHint(outcome.code)}`,
+        });
         continue;
     }
   }
   return 'done';
+}
+
+/**
+ * One line of guidance for a failed call.
+ *
+ * Deliberately generic: the Runtime does not know why a tool failed, and a
+ * tool-specific suggestion here would become a second place that knows tool
+ * semantics. The goal is only to stop the model repeating an identical call.
+ */
+function recoveryHint(code: string): string {
+  if (code === 'not_found') return 'the target does not exist; list the parent first or correct the path.';
+  if (code === 'path_escapes_root') return 'stay inside the workspace root; do not use "..".';
+  if (code === 'invalid_arguments') return 'fix the arguments to match the tool schema, then call again.';
+  if (code === 'overwrite_requires_confirmation') return 'pass overwrite: true only if replacing the file is intended.';
+  if (code === 'confirmation_required') return 'ask the user first, or supply the exact confirmation value the tool documents.';
+  if (code === 'unknown_tool' || code === 'tool_not_visible') return 'this tool is not available at the current permission level; use another approach.';
+  if (code === 'unavailable') return 'the backing service is unavailable; report that instead of retrying immediately.';
+  if (code === 'too_large' || code === 'patch_too_large' || code === 'content_too_large') return 'narrow the request: smaller range, fewer files, or less content.';
+  return 'do not repeat the identical call; change the arguments or choose another tool.';
 }

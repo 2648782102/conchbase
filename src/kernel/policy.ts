@@ -214,3 +214,72 @@ export function scopeToolSet(
     unavailable: Object.freeze(unavailable),
   });
 }
+
+/**
+ * Tool risk → minimum permission level.
+ *
+ * This lives in the kernel because it answers "may this be seen at all?", which
+ * is the same authority that answers "may this run?". The kernel stays pure: the
+ * input is a tool id and its declared effect, never a Runtime object.
+ *
+ * Effect is the floor. A few tools are riskier than their effect suggests —
+ * subprocess runners, OS access, hostile-input parsers, destructive deletes —
+ * so they raise the floor instead of silently inheriting a weaker one.
+ */
+export interface ToolRiskShape {
+  readonly id: string;
+  /** Tool providers call this `sideEffect`; the kernel calls it `effect`. */
+  readonly effect?: ActionEffect;
+  readonly sideEffect?: ActionEffect;
+}
+
+export const ACCESS_RANK: Readonly<Record<PermissionLevel, number>> = Object.freeze({
+  strict: 0,
+  standard: 1,
+  trusted: 2,
+});
+
+const EFFECT_MIN: Readonly<Record<ActionEffect, PermissionLevel>> = Object.freeze({
+  read: 'strict',
+  write: 'standard',
+  external: 'trusted',
+});
+
+const TOOL_MIN: Readonly<Record<string, PermissionLevel>> = Object.freeze({
+  git_status: 'standard',
+  git_diff: 'standard',
+  git_log: 'standard',
+  git_commit: 'standard',
+  git_push: 'trusted',
+  test_run: 'trusted',
+  diff_apply: 'trusted',
+  system_info: 'standard',
+  notify: 'standard',
+  clipboard_read: 'standard',
+  clipboard_write: 'standard',
+  workspace_delete: 'trusted',
+  calendar_delete: 'trusted',
+  mail_draft_delete: 'trusted',
+  message_draft_delete: 'trusted',
+  http_fetch: 'trusted',
+  web_extract: 'trusted',
+  web_search: 'trusted',
+  document_read: 'standard',
+  document_info: 'standard',
+  archive_list: 'standard',
+});
+
+export function toolEffect(tool: ToolRiskShape): ActionEffect {
+  return tool.effect ?? tool.sideEffect ?? 'external';
+}
+
+export function minimumLevelForTool(tool: ToolRiskShape): PermissionLevel {
+  const byEffect = EFFECT_MIN[toolEffect(tool)];
+  const byTool = TOOL_MIN[tool.id];
+  if (byTool === undefined) return byEffect;
+  return ACCESS_RANK[byTool] >= ACCESS_RANK[byEffect] ? byTool : byEffect;
+}
+
+export function toolVisibleAtLevel(level: PermissionLevel, tool: ToolRiskShape): boolean {
+  return ACCESS_RANK[level] >= ACCESS_RANK[minimumLevelForTool(tool)];
+}

@@ -64,6 +64,7 @@ export type TaskEventType =
   | 'agent_loop.approval_decided'
   | 'agent_loop.context_trimmed'
   | 'agent_loop.provider_retry'
+  | 'agent_loop.provider_usage'
   | 'agent_loop.provider_recovered';
 
 const TRANSITIONS: Readonly<Record<TaskState, readonly TaskState[]>> = Object.freeze({
@@ -159,6 +160,7 @@ export const TASK_TRANSITIONS: Readonly<Record<TaskEventType, TaskTransition>> =
   'agent_loop.approval_decided': { state: 'running', eventType: 'agent_loop.approval_decided' },
   'agent_loop.context_trimmed': { state: 'running', eventType: 'agent_loop.context_trimmed' },
   'agent_loop.provider_retry': { state: 'running', eventType: 'agent_loop.provider_retry' },
+  'agent_loop.provider_usage': { state: 'running', eventType: 'agent_loop.provider_usage' },
   'agent_loop.provider_recovered': { state: 'running', eventType: 'agent_loop.provider_recovered' },
 });
 

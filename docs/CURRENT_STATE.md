@@ -39,26 +39,28 @@ Updated: 2026-11-29
 - Recurring tasks via `/v1/schedules`; overlapping and missed runs are skipped,
   a schedule with a missing Agent disables itself; secret-like schedule fields
   are refused.
-- Attachments: images become content parts; text documents are inlined and
-  labelled as data; PDF and other binary formats are refused.
-- Tools cover read, search, write, delete, move, copy, git, opt-in `http_fetch`,
-  bounded `web_extract`, and `git_push`, each bounded to the workspace or an
-  explicit target; see `ARCHITECTURE.md#tools`.
-- `GET /v1/workspace/files` is a bounded, read-only workspace index (paths and
-  sizes only) for a client's `@` picker; advertised as `workspace-index`.
-- Runtime notices are authored `runtime`, not `assistant`, and are excluded from
-  model context: they are the Runtime speaking and must not be replayed as one
-  of the Agent's own turns. Only user turns and non-empty assistant turns reach
-  the model.
-- Approval requests name the tool, target path, and risk before anything runs.
+- Attachments: images become content parts; text documents are inlined as
+  data; PDF and other binary formats are refused.
+- Tools cover read/search/write, Git, opt-in HTTP/web search, bounded local
+  search, document/ZIP inspection, and `git_push`, each bounded to the
+  workspace or an explicit target; see `ARCHITECTURE.md#tools`.
+  `GET /v1/tool-catalog` publishes the additive tool surface without
+  credentials or arguments. PDF text extraction remains unsupported.
+- `GET /v1/workspace/files` is a bounded read-only index (paths and sizes)
+  for a client's `@` picker.
+- Local calendar/reminder, draft, knowledge, developer, and device
+  tools are opt-in and bounded; they require Agent grants, never expose
+  arbitrary shell access, and never send external messages.
+- Runtime notices are authored `runtime`, not `assistant`, and stay out of model
+  context so they are never replayed as the Agent's own turn.
+- Approval names the tool, target path, and risk before anything runs.
 
 - A failed task records a bounded `category` (`auth`, `rate-limit`, `timeout`,
   `unavailable`, `provider`, …) on its `task.failed` event, derived from the
   classified provider error rather than the message text.
-- A restart re-admits tasks that were accepted but never started instead of
-  stranding them as interrupted; concurrent execution is bounded by
-  `CONCHBASE_MAX_CONCURRENT_TASKS` (default 4), with waiting tasks still queued
-  and cancellable.
+- A restart re-admits tasks accepted but never started; concurrency is bounded
+  by `CONCHBASE_MAX_CONCURRENT_TASKS` (default 4), and waiting tasks stay
+  queued and cancellable.
 - A task that was mid-request when the process died is `interrupted`, not
   auto-replayed: the crash window cannot prove a write did not run, so
   recovery stays an explicit `retry` that starts a new attempt.
@@ -106,14 +108,12 @@ Updated: 2026-11-29
 - Tasks and persistence: `src/runtime/task-service.ts`, `task-store.ts`
 - Agent loop/tools: `src/runtime/agent-chat.ts`, `agent-loop-tools.ts`,
   `tool-runtime.ts`
-- Boss/organization: `src/runtime/boss-mode-service.ts` and the
-  `organization-*` modules
+- Boss/organization: `src/runtime/boss-mode-service.ts`, `organization-*`
 - Contracts: `src/runtime/*-contract.ts`, `src/http/routes/v1/`,
   `docs/openapi.yaml`
 - Tests: `tests/`, especially the focused test named by the task
 
 ## How to update this file
 
-Change this file only when a capability becomes usable, is removed, or its
-limitation changes materially. Do not turn it into a changelog. Use release
-notes for historical detail.
+Change it when a capability becomes usable, is removed, or a limitation
+changes materially. Historical detail belongs in release notes.

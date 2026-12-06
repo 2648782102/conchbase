@@ -156,3 +156,22 @@ test('diagnostics checks every configured provider endpoint without printing cre
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('diagnostics explain tool visibility for the current permission level', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-diag-tools-'));
+  try {
+    const strict = await buildDiagnosticChecks({ ...baseContext(directory), permissionLevel: 'strict' });
+    const strictTools = strict.find((check) => check.id === 'tools');
+    assert.equal(strictTools?.status, 'ok');
+    assert.match(strictTools?.detail ?? '', /permissionLevel=strict/);
+    assert.match(strictTools?.detail ?? '', /hidden by permission/);
+    assert.match(strictTools?.detail ?? '', /workspace_write/);
+    assert.doesNotMatch(strictTools?.detail ?? '', /hidden by permission.*workspace_read/);
+
+    const trusted = await buildDiagnosticChecks({ ...baseContext(directory), permissionLevel: 'trusted' });
+    const trustedTools = trusted.find((check) => check.id === 'tools');
+    assert.match(trustedTools?.detail ?? '', /all \d+ built-in tools are visible/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

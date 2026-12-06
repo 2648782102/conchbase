@@ -115,8 +115,11 @@ export function createBoundedResourceFetcher(options: HttpFetchOptions = {}) {
     return records.map((record) => record.address);
   });
 
-  return async (raw: string, method: 'GET' | 'HEAD'): Promise<BoundedResource> => {
-    let target = await vetUrl(raw, { allowPrivateNetworks, resolve: resolveHost });
+  return async (raw: string, method: 'GET' | 'HEAD', allowLoopbackFirstHop = false): Promise<BoundedResource> => {
+    let target = await vetUrl(raw, {
+      allowPrivateNetworks: allowPrivateNetworks || allowLoopbackFirstHop,
+      resolve: resolveHost,
+    });
     let redirects = 0;
     for (;;) {
       const response = await fetchImpl(target.url.toString(), {

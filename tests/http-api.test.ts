@@ -64,3 +64,20 @@ test('read-only status routes return the documented API shapes', async () => {
     await configured.close();
   }
 });
+
+test('tool catalog is additive and does not change the runtime capabilities array', async () => {
+  const app = createApp({ logger: false });
+  try {
+    const catalog = await app.inject({ method: 'GET', url: '/v1/tool-catalog' });
+    assert.equal(catalog.statusCode, 200);
+    assert.equal(catalog.json().version, 7);
+    assert.deepEqual(catalog.json().paths, ['/v1/tool-catalog']);
+    assert.deepEqual(catalog.json().tools, []);
+
+    const runtime = await app.inject({ method: 'GET', url: '/v1/runtime' });
+    assert.equal(Array.isArray(runtime.json().capabilities), true);
+    assert.equal(runtime.json().capabilities.includes('tool-catalog'), false);
+  } finally {
+    await app.close();
+  }
+});

@@ -129,8 +129,11 @@ test('the loop stops at its iteration budget instead of spinning', async () => {
       const created = await service.createAgentTask({ prompt: 'loop', agentId });
       service.startTask(created.id);
       const task = await service.waitForTask(created.id);
-      assert.equal(task.state, 'failed');
-      assert.match(task.error ?? '', /iteration|budget/i);
+      // Budget exhaustion now yields with a checkpoint (resumable) instead of
+      // failing the task; either way the loop must stop and never claim success.
+      assert.ok(['interrupted', 'failed'].includes(task.state), `unexpected ${task.state}`);
+      const yields = service.store.listTaskEvents(task.id).filter((event) => event.data.kind === 'slice_yield');
+      assert.ok(yields.length >= 1, 'the budget boundary is recorded');
     });
   } finally {
     space.cleanup();

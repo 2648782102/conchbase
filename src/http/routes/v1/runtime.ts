@@ -2,6 +2,11 @@ import type { FastifyInstance } from 'fastify';
 import type { ExecutionMode, LoopBudget } from '../../../config/runtime-config.js';
 import type { PermissionLevel } from '../../../kernel/policy.js';
 import {
+  createToolCatalog,
+  TOOL_CATALOG_CONTRACT_VERSION,
+  TOOL_CATALOG_PUBLIC_PATHS,
+} from '../../../runtime/tool-catalog.js';
+import {
   AGENT_CHAT_PUBLIC_PATHS,
   AGENT_CHAT_CONTRACT_VERSION,
 } from '../../../runtime/agent-chat.js';
@@ -45,6 +50,7 @@ export function registerRuntimeRoute(
   memoryEnabled = false,
   schedulesEnabled = false,
   scheduler?: { readonly globalActiveWork: number; readonly perProjectActiveWork: number },
+  tools?: Parameters<typeof createToolCatalog>[0],
   workspaceIndexEnabled = false,
 ): void {
   /*
@@ -131,12 +137,21 @@ export function registerRuntimeRoute(
         ]
         : [];
       /*
-       * The workspace index is not part of the task surface: it answers one
-       * read even when task execution is off, so it is appended outside the
-       * `tasksEnabled` branch rather than hiding behind it.
+       * The workspace index answers one read even when task execution is off,
+       * so it is appended outside the `tasksEnabled` branch. The caller passes
+       * whether the route was actually registered, not merely configured.
        */
       if (workspaceIndexEnabled) capabilities.push('workspace-index');
       return capabilities;
     })(),
+  }));
+  app.get('/v1/tool-catalog', async () => ({
+    ...createToolCatalog(tools ?? {
+      list: () => Object.freeze([]),
+      has: () => false,
+      invoke: () => { throw new Error('not called'); },
+    }),
+    contractVersion: TOOL_CATALOG_CONTRACT_VERSION,
+    publicPaths: TOOL_CATALOG_PUBLIC_PATHS,
   }));
 }

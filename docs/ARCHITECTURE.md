@@ -246,11 +246,83 @@ boundary or the Agent's grant list.
 | Group | Tools | Effect |
 |---|---|---|
 | read | `workspace_list`, `workspace_read`, `text_search` | read |
+| search | `search_workspace`, `find_files` | read |
 | write | `workspace_write`, `workspace_delete`, `workspace_move`, `workspace_copy` | write |
 | git | `git_status`, `git_diff`, `git_log` | read |
 | git | `git_commit` | write |
 | git | `git_push` | external |
 | network | `http_fetch`, `web_extract` (opt-in) | external |
+| search | `web_search` (opt-in with `CONCHBASE_ENABLE_SEARCH_TOOLS=1` and `CONCHBASE_SEARCH_URL`) | external |
+| documents | `document_read`, `document_info`, `archive_list` (opt-in with `CONCHBASE_ENABLE_DOCUMENT_TOOLS=1`) | read |
+| documents | `image_read` (opt-in with `CONCHBASE_ENABLE_IMAGE_TOOLS=1`) | read |
+| local-time | calendar/reminder tools (opt-in with `CONCHBASE_ENABLE_LOCAL_TIME_TOOLS=1`) | read/write |
+| local-drafts | mail/message draft tools (opt-in with `CONCHBASE_ENABLE_LOCAL_DRAFTS_TOOLS=1`) | read/write |
+| personal-knowledge | memory/project tools (opt-in with `CONCHBASE_ENABLE_KNOWLEDGE_TOOLS=1`) | read/write |
+| developer | `diff_apply`, `test_run`, `repo_search` (opt-in with `CONCHBASE_ENABLE_DEVELOPER_TOOLS=1`) | write/read |
+| device | `system_info`, `notify`, `clipboard_read`, `clipboard_write` (opt-in with `CONCHBASE_ENABLE_DEVICE_TOOLS=1`) | read/write |
+
+A due reminder is announced in the Boss conversation when one exists; with no
+Boss conversation open it falls back to a local OS notification rather than
+being dropped. Draft sending has the same shape: with `CONCHBASE_DRAFT_OUTBOX`
+set to an absolute path, `mail_send`/`message_send` write one atomically renamed
+JSON file per message, which is an auditable local hand-off — not a claim that a
+provider delivered it.
+
+Memory recall ranks by vector similarity over local character n-grams
+(`memory-embedding.ts`) plus an exact-term bonus. It is dependency-free and
+deterministic: no embedding call per turn, and it covers Chinese text where
+whitespace tokenization fails. It does not catch true synonyms; that would need
+a model-backed index.
+
+A task that exhausts its turn budget no longer fails. It saves the exact message
+chain as a checkpoint, records a `slice_yield`, and resumes on the next
+admission; `MAX_TASK_CONTINUATIONS` bounds a model that would otherwise loop.
+
+Token usage is taken from the provider response, never estimated. When a
+provider omits `usage`, the task keeps no numbers instead of publishing zeros.
+Each model call records `agent_loop.provider_usage` (input tokens, output
+tokens, duration) and adds to the attempt totals; `GET /v1/tasks` exposes them
+under `usage` only when present. Cost is deliberately not computed here: prices
+are per model and change, so an operator maps tokens to money.
+
+Registration is separate from permission. The operator's `permissionLevel`
+decides which tool families are even visible: `strict` exposes read-only local
+tools, `standard` adds ordinary writes and adapter-backed device/local tools,
+and `trusted` opens every family (still subject to prerequisites such as a
+configured search URL or a store).
+
+`conchbase diagnose` prints one `tools` check that names the active level, how
+many built-in tools are visible, and which ones are still hidden plus the level
+that would expose them. The inventory lives in `tool-inventory.ts` and is
+guarded by a test that compares it with a fully enabled Runtime, so the report
+cannot silently drift from what the process actually registers.
+ Visibility never replaces approval: the
+policy kernel still decides `allow`/`approve`/`deny`, and Agent grants still
+narrow the visible set.
+
+The additive `GET /v1/tool-catalog` publishes id, family, version, side effect,
+and grant requirement without exposing credentials, arguments, or prompts. It
+does not change `GET /v1/runtime.capabilities`, which remains a compatibility
+array of feature strings.
+
+`web_search` uses an operator-configured loopback backend with a fixed
+`{query}` URL template. The first hop is trusted because the operator chose it;
+redirects still pass the private-network check. Query text cannot add URLs,
+headers, or provider parameters. Results are deduplicated, capped, labelled as
+untrusted data, and carry stable source ids in evidence.
+
+`search_workspace` and `find_files` are additive local tools: they cap files,
+matches, context, regex work, and time, and check both lexical and real paths
+against the workspace root. The older `text_search` stays unchanged for pinned
+Agent revisions.
+
+Document tools are off unless `CONCHBASE_ENABLE_DOCUMENT_TOOLS=1`. They read
+bounded UTF-8 text, identify PDF/binary files without extracting them, and
+inspect ZIP-based Office documents through a structural central-directory
+parser with no new dependency. Unsafe member paths, symlink members, encrypted
+members, oversized members, and compression bombs fail closed. PDF text
+extraction stays unavailable until an approved parser dependency or checked
+local binary exists.
 
 Two of the write tools have guards that are not about policy:
 

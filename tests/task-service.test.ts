@@ -76,13 +76,10 @@ test('a task completes with durable ordered events and pinned configuration', as
     assert.equal(task.attempt, 1);
 
     const events = service.store.listEvents(null);
-    assert.deepEqual(events.map((event) => event.type), [
-      'task.queued',
-      'task.started',
-      'task.output_delta',
-      'task.output_delta',
-      'task.completed',
-    ]);
+    assert.deepEqual(
+      events.map((event) => event.type).filter((type) => type !== 'agent_loop.provider_usage'),
+      ['task.queued', 'task.started', 'task.output_delta', 'task.output_delta', 'task.completed'],
+    );
     assert.ok(events.every((event) => event.taskId === task.id));
     assert.ok(events.every((event) => event.configurationRevisionId === task.configurationRevisionId));
     assert.equal(task.partialOutput, null);
@@ -285,11 +282,12 @@ test('a v1 streaming tool-call observation fails visibly without executing or pe
     assert.equal(finished.partialOutput, null);
     assert.match(finished.error ?? '', /observation is not actionable/);
     const events = service.store.listEvents(null);
-    assert.deepEqual(events.map((event) => event.type), [
-      'task.queued',
-      'task.started',
-      'task.failed',
-    ]);
+    // A provider call that reports usage records `agent_loop.provider_usage`;
+    // the point of this test is that no output delta reaches a failed task.
+    assert.deepEqual(
+      events.map((event) => event.type).filter((type) => type !== 'agent_loop.provider_usage'),
+      ['task.queued', 'task.started', 'task.failed'],
+    );
     assert.deepEqual(events.filter((event) => event.type.startsWith('tool.')), []);
     assert.equal(events.at(-1)?.type, 'task.failed');
   } finally {

@@ -68,6 +68,57 @@ test('absolute paths are not echoed as the target label', () => {
   assert.equal(preview, null, 'an out-of-workspace path must not produce a preview');
 });
 
+test('local calendar and reminder writes produce bounded approval previews', () => {
+  const calendar = buildToolRequestPreview({
+    toolName: 'calendar_create',
+    arguments: { title: 'Standup', startAt: '2030-01-01T09:00:00.000Z', endAt: '2030-01-01T09:15:00.000Z' },
+    existing: null,
+  });
+  assert.ok(calendar);
+  assert.equal(calendar?.targetLabel, 'calendar: Standup');
+  assert.equal(calendar?.effect, 'create');
+  assert.match(calendar?.summary ?? '', /2030-01-01T09:00:00\.000Z/);
+
+  const reminder = buildToolRequestPreview({
+    toolName: 'reminder_snooze',
+    arguments: { id: 'rem_1', dueAt: '2030-01-02T09:00:00.000Z' },
+    existing: null,
+  });
+  assert.ok(reminder);
+  assert.equal(reminder?.targetLabel, 'reminder: rem_1');
+  assert.equal(reminder?.effect, 'modify');
+
+  const secret = buildToolRequestPreview({
+    toolName: 'calendar_create',
+    arguments: { title: 'sk-abcdefghijklmnopqrstuvwxyz', startAt: 'x', endAt: 'y' },
+    existing: null,
+  });
+  assert.equal(JSON.stringify(secret).includes('sk-abcdefghijklmnopqrstuvwxyz'), false);
+});
+
+test('local draft writes show recipient and subject without exposing a secret body', () => {
+  const preview = buildToolRequestPreview({
+    toolName: 'mail_draft_create',
+    arguments: {
+      recipient: 'friend@example.com', subject: 'Hi',
+      body: 'sk-abcdefghijklmnopqrstuvwxyz', idempotencyKey: 'mail_1',
+    },
+    existing: null,
+  });
+  assert.ok(preview);
+  assert.equal(preview?.targetLabel, 'mail draft: friend@example.com');
+  assert.match(preview?.summary ?? '', /subject=Hi/);
+  assert.equal(JSON.stringify(preview).includes('sk-abcdefghijklmnopqrstuvwxyz'), false);
+
+  const discard = buildToolRequestPreview({
+    toolName: 'message_draft_delete',
+    arguments: { id: 'dra_1', confirm: 'DISCARD' },
+    existing: null,
+  });
+  assert.equal(discard?.targetLabel, 'message draft: dra_1');
+  assert.match(discard?.riskNote ?? '', /discard|cannot/i);
+});
+
 test('the API attaches a preview to a pending write request and keeps it on read', async () => {
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -121,4 +172,21 @@ test('the API attaches a preview to a pending write request and keeps it on read
     rmSync(directory, { recursive: true, force: true });
     await app.close();
   }
+});
+
+
+test('knowledge write previews name the target without dumping private data', () => {
+  const retract = buildToolRequestPreview({ toolName: 'memory_retract', arguments: { id: 'mem_1' }, existing: null });
+  assert.equal(retract?.targetLabel, 'memory_retract: mem_1');
+  assert.match(retract?.riskNote ?? '', /cannot|undone/i);
+  const exported = buildToolRequestPreview({ toolName: 'project_export', arguments: { projectId: 'p1' }, existing: null });
+  assert.equal(exported?.targetLabel, 'project_export: p1');
+});
+
+
+test('diff apply preview never dumps the patch body', () => {
+  const preview = buildToolRequestPreview({ toolName: 'diff_apply', arguments: { patch: 'secret patch body' }, existing: null });
+  assert.ok(preview);
+  assert.equal(JSON.stringify(preview).includes('secret patch body'), false);
+  assert.match(preview?.riskNote ?? '', /dry-run|preview/i);
 });

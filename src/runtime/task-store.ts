@@ -52,6 +52,8 @@ import type {
 } from './task-store-rows.js';
 import { SqliteAgentMemoryStore, type AgentMemoryStore } from './agent-memory.js';
 import { SqliteScheduleStore, type ScheduleStore } from './schedule.js';
+import { migrateLocalTimeSchema, SqliteLocalTimeStore, type LocalTimeStore } from './local-time-store.js';
+import { migrateDraftSchema, SqliteDraftStore, type DraftStore } from './draft-store.js';
 
 export interface TaskSnapshot {
   readonly id: string;
@@ -67,6 +69,11 @@ export interface TaskSnapshot {
   readonly agentRevisionId?: AgentRevisionId;
   readonly providerId?: string;
   readonly modelId?: string;
+  /** Cumulative input tokens this attempt has consumed, when the provider reports them. */
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  /** Cumulative time spent waiting for the model, excluding tool work. */
+  readonly modelDurationMs?: number;
 }
 
 export interface TaskCreateInput {
@@ -177,6 +184,10 @@ export interface TaskStore {
   readonly agentChat: AgentChatStore;
   readonly memory: AgentMemoryStore;
   readonly schedules: ScheduleStore;
+  readonly localTime: LocalTimeStore;
+  /** Adds one model call's usage to the attempt totals. */
+  recordTaskUsage(taskId: string, usage: { readonly inputTokens: number; readonly outputTokens: number; readonly durationMs: number }): void;
+  readonly drafts: DraftStore;
   saveLoopState(taskId: string, state: string | null): void;
   getLoopState(taskId: string): string | null;
   /**
@@ -280,6 +291,9 @@ function toSnapshot(row: TaskRow): TaskSnapshot {
     ...(row.agent_revision_id === null ? {} : { agentRevisionId: row.agent_revision_id as AgentRevisionId }),
     ...(row.provider_id === null ? {} : { providerId: row.provider_id }),
     ...(row.model_id === null ? {} : { modelId: row.model_id }),
+    ...(row.input_tokens === null || row.input_tokens === undefined ? {} : { inputTokens: row.input_tokens }),
+    ...(row.output_tokens === null || row.output_tokens === undefined ? {} : { outputTokens: row.output_tokens }),
+    ...(row.model_duration_ms === null || row.model_duration_ms === undefined ? {} : { modelDurationMs: row.model_duration_ms }),
   });
 }
 
@@ -370,6 +384,8 @@ export class SqliteTaskStore implements TaskStore {
   readonly agentChat: AgentChatStore;
   readonly memory: AgentMemoryStore;
   readonly schedules: ScheduleStore;
+  readonly localTime: LocalTimeStore;
+  readonly drafts: DraftStore;
   private readonly database: DatabaseSync;
   private readonly clock: () => string;
   private isOrganizationBootstrapTransaction = false;
@@ -383,6 +399,8 @@ export class SqliteTaskStore implements TaskStore {
     this.agentChat = new SqliteAgentChatStore(this.database);
     this.memory = new SqliteAgentMemoryStore(this.database);
     this.schedules = new SqliteScheduleStore(this.database);
+    this.localTime = new SqliteLocalTimeStore(this.database);
+    this.drafts = new SqliteDraftStore(this.database);
     try {
       this.database.exec('PRAGMA busy_timeout = 0;');
       this.database.exec('PRAGMA foreign_keys = ON;');
@@ -390,6 +408,7 @@ export class SqliteTaskStore implements TaskStore {
       this.database.exec('PRAGMA journal_mode = WAL;');
       this.isOrganizationBootstrapTransaction = true;
       this.database.exec('BEGIN EXCLUSIVE;');
+      migrateDraftSchema(this.database);
       this.database.exec(`
         CREATE TABLE IF NOT EXISTS tasks (
           id TEXT PRIMARY KEY,
@@ -404,7 +423,10 @@ export class SqliteTaskStore implements TaskStore {
           agent_id TEXT,
           agent_revision_id TEXT,
           provider_id TEXT,
-          model_id TEXT
+          model_id TEXT,
+          input_tokens INTEGER,
+          output_tokens INTEGER,
+          model_duration_ms INTEGER
         ) STRICT;
         CREATE TABLE IF NOT EXISTS events (
           sequence INTEGER PRIMARY KEY,
@@ -472,6 +494,7 @@ export class SqliteTaskStore implements TaskStore {
       migrateOrganizationSchema(this.database);
       migrateAgentChatSchema(this.database);
       this.memory.initialize();
+      migrateLocalTimeSchema(this.database);
       this.database.exec(`
         CREATE TABLE IF NOT EXISTS agent_loop_state (
           task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
@@ -819,6 +842,23 @@ export class SqliteTaskStore implements TaskStore {
 
   close(): void {
     this.database.close();
+  }
+
+  /**
+   * Adds one model call's usage to the attempt totals.
+   *
+   * Additive, not overwrite: a task may call the model many times, and the
+   * interesting number is what the whole attempt cost.
+   */
+  recordTaskUsage(taskId: string, usage: { readonly inputTokens: number; readonly outputTokens: number; readonly durationMs: number }): void {
+    const safe = (value: number) => (Number.isFinite(value) && value >= 0 ? Math.round(value) : 0);
+    this.database.prepare(`
+      UPDATE tasks
+      SET input_tokens = COALESCE(input_tokens, 0) + ?,
+          output_tokens = COALESCE(output_tokens, 0) + ?,
+          model_duration_ms = COALESCE(model_duration_ms, 0) + ?
+      WHERE id = ?
+    `).run(safe(usage.inputTokens), safe(usage.outputTokens), safe(usage.durationMs), taskId);
   }
 
   saveLoopState(taskId: string, state: string | null): void {
