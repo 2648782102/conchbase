@@ -1740,6 +1740,7 @@ export class BossModeService {
         };
       });
     const scheduled = scheduleGlobalWork(work, this.schedulerLimits);
+    process.stderr.write(`[sched2] ${JSON.stringify(work.map((w) => [w.workItemId.slice(0,12), w.projectId, w.state]))}\n`);
     if (process.env.CONCHBASE_TRACE) process.stderr.write(`[sched] ${JSON.stringify(work.map((w) => [w.workItemId, w.projectId, w.state]))} decision=${JSON.stringify(scheduled.decisions.find((c) => c.workItemId === workItemId))}\n`);
     const decision = scheduled.decisions.find((candidate) => candidate.workItemId === workItemId);
     if (decision?.type === 'start') {
