@@ -490,6 +490,28 @@ export class BossModeService {
         // A missing WorkItem must not stop the sweep.
       }
     }
+    /*
+     * Close the other kind of leak: an item whose owner was offboarded keeps
+     * `open`/`paused` forever. The scheduler already ignores it, but leaving it
+     * there makes the board and any future consumer read a run that cannot
+     * happen.
+     */
+    for (const record of this.workerExecutions.values()) {
+      if (this.workItemCanRun(record.workItemId)) continue;
+      try {
+        const state = platform.getWorkItemDetail(record.workItemId).workItem.state;
+        if (state === 'running') platform.completeWork(record.workItemId, 'running');
+        else if (state === 'paused') platform.stopWork(record.workItemId, 'paused');
+        else if (state === 'open') {
+          // `stopWork` only accepts a running or paused item, so an unclaimed
+          // open one is briefly started before it is cancelled.
+          platform.startWork(record.workItemId, 'open');
+          platform.stopWork(record.workItemId, 'running');
+        }
+      } catch {
+        // Stopping is best-effort; the scheduler already ignores the item.
+      }
+    }
   }
 
   async submit(
@@ -1444,6 +1466,7 @@ export class BossModeService {
     };
     const work = platform.listWorkItems()
       .filter((item) => item.state === 'open' || item.state === 'paused' || item.state === 'running')
+      .filter((item) => this.workItemCanRun(item.id))
       .map((item, index) => {
         const itemProject = projectFor(item.id);
         return {
@@ -1470,6 +1493,34 @@ export class BossModeService {
     }
     const reason = decision?.type === 'hold' ? decision.reason : 'global-limit';
     return { admitted: false, reason };
+  }
+
+  /**
+   * Whether a WorkItem still has an owner that can make progress.
+   *
+   * The scheduler counts `open`, `paused` and `running` as active. A worker that
+   * was offboarded, or whose project was archived, keeps its WorkItem in one of
+   * those states forever — nothing writes to it again, yet it holds a global or
+   * per-project slot and every later hire waits behind a ghost. The ledger is
+   * the authority for ownership, so an item whose worker or project is gone
+   * from the runnable set is not capacity.
+   */
+  private workItemCanRun(workItemId: string): boolean {
+    let owner: WorkerExecutionRecord | undefined;
+    for (const record of this.workerExecutions.values()) {
+      if (record.workItemId === workItemId) {
+        owner = record;
+        break;
+      }
+    }
+    // A WorkItem with no worker binding is not a Boss-managed run; keep it, so
+    // this filter never silently hides work another part of the Runtime owns.
+    if (!owner) return true;
+    const snapshot = this.store.get();
+    const worker = snapshot.workers.find((item) => item.id === owner!.workerId);
+    if (!worker || ['offboarded', 'ended'].includes(worker.state)) return false;
+    const project = snapshot.projects.find((item) => item.id === owner!.projectId);
+    return project !== undefined && project.state !== 'archived' && project.state !== 'stopped';
   }
 
   private mergeHolds(coordinationHolds: readonly {

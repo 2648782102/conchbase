@@ -69,6 +69,47 @@ function makeTaskService(
   });
 }
 
+/**
+ * A parser that cannot run out of fresh projects.
+ *
+ * `multiWorkerParser` always reopens the same fixed project ids, which is right
+ * for the admission tests but wrong for a retry: the second submit trips the
+ * "project already exists" guard before capacity is consulted.
+ */
+function sequentialParser(): OrganizationIntentParser {
+  let run = 0;
+  return {
+    async parse(input) {
+      const projectId = `project_${run}`;
+      const workerId = `wrk_${run}`;
+      run += 1;
+      return Object.freeze({
+        version: 1 as const,
+        intentId: input.intentId,
+        actions: Object.freeze([
+          parseOrganizationAction({
+            type: 'open_project', expectedSequence: input.expectedSequence,
+            projectId, originTriggerId: input.intentId,
+          }),
+          parseOrganizationAction({
+            type: 'activate_project', expectedSequence: input.expectedSequence + 1, projectId,
+          }),
+          parseOrganizationAction({
+            type: 'create_agent', expectedSequence: input.expectedSequence + 2,
+            projectId, workerId, delegationId: `del_${run}`,
+            agentRevisionId: 'agr_placeholder', displayName: `Worker ${run}`,
+            instructionsDigest: 'sha256_instructions', scope: [`project:${projectId}`],
+            capabilities: ['cap_read_context'],
+            model: { providerId: 'magpie', modelId: 'fixture-model' },
+            maxDelegationDepth: 0, ttlEvents: 100,
+          }),
+        ]),
+        relay: 'hired',
+      });
+    },
+  };
+}
+
 async function withBoss(
   projects: readonly string[],
   schedulerLimits: { globalActive: number; perProjectActive: number },
@@ -119,6 +160,59 @@ test('globalActive bounds worker starts across projects', async () => {
       assert.equal(result.holds.length, 1);
       assert.equal(result.holds[0]?.reason, 'global-limit');
     }, false, true);
+});
+
+/**
+ * A retired worker must stop consuming scheduler capacity.
+ *
+ * Offboarding revokes the delegation but leaves the WorkItem as it was. The
+ * scheduler counts `open`/`paused`/`running`, so every archived project kept a
+ * slot forever — a live Runtime had ten such ghosts and every new hire waited
+ * behind them. Work an offboarded worker owns is not capacity.
+ */
+test('an offboarded worker no longer holds a scheduler slot', async () => {
+  /*
+   * Two separate plans: the first creates the project and worker, the second
+   * only hires into a new one. Re-running the same plan would trip the
+   * "project already exists" guard before capacity is ever consulted.
+   */
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-ghost-slot-'));
+  const taskService = makeTaskService(directory, true);
+  const service = new BossModeService(new InMemoryOrganizationStore(), taskService, {
+    parser: sequentialParser(),
+    waitForTasks: false,
+    schedulerLimits: { globalActive: 1, perProjectActive: 1 },
+    sequentialWorkers: false,
+  });
+  try {
+    {
+      const first = await service.submit({ text: 'hire first', idempotencyKey: 'ghost-1' });
+      assert.equal(first.executions.filter((entry) => entry.status === 'created-agent').length, 1);
+
+      const retired = service.organizationStore.get().workers[0];
+      assert.ok(retired);
+      service.organizationStore.apply({
+        type: 'offboard_worker',
+        expectedSequence: service.organizationStore.get().events.length,
+        projectId: retired!.projectId,
+        workerId: retired!.id,
+      });
+
+      const second = await service.submit({ text: 'hire second', idempotencyKey: 'ghost-2' });
+      const created = second.executions.filter((entry) => entry.status === 'created-agent');
+      assert.equal(
+        created.length,
+        1,
+        'the new hire must not be held behind a WorkItem no worker can run',
+      );
+      assert.equal(second.holds.length, 0);
+      const running = taskService.store.listTasks().filter((task) => task.state !== 'queued');
+      assert.ok(running.length >= 1);
+    }
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 /**
