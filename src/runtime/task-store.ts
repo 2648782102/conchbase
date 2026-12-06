@@ -538,8 +538,9 @@ export class SqliteTaskStore implements TaskStore {
   }
 
   createTask(input: TaskCreateInput): TaskSnapshot {
+    const ownsTransaction = !this.database.isTransaction;
     try {
-      this.database.exec('BEGIN IMMEDIATE');
+      if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
       this.database.prepare(`
         INSERT INTO tasks (
           id, prompt, model, configuration_revision_id, state, attempt, output, partial_output, error,
@@ -567,9 +568,9 @@ export class SqliteTaskStore implements TaskStore {
         ...(input.providerId ? { providerId: input.providerId } : {}),
         ...(input.modelId ? { modelId: input.modelId } : {}),
       });
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       if (String(cause).includes('UNIQUE')) {
         throw new TaskConflictError('Task id already exists.');
       }
@@ -579,8 +580,9 @@ export class SqliteTaskStore implements TaskStore {
   }
 
   createAgentTask(input: AgentTaskCreateInput): TaskSnapshot {
+    const ownsTransaction = !this.database.isTransaction;
     try {
-      this.database.exec('BEGIN IMMEDIATE');
+      if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
       const agent = this.getAgentRow(input.agentId);
       if (!agent) throw new AgentNotFoundError();
       if (agent.archived) throw new AgentConflictError('Archived Agents cannot start new tasks.');
@@ -616,9 +618,9 @@ export class SqliteTaskStore implements TaskStore {
         providerId,
         modelId,
       });
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       if (String(cause).includes('UNIQUE')) throw new TaskConflictError('Task id already exists.');
       throw cause;
     }
@@ -662,7 +664,8 @@ export class SqliteTaskStore implements TaskStore {
   updateAgent(agentId: string, expectedRevisionId: string, input: AgentProfileInput): AgentDetail {
     const profile = parseAgentProfile(input);
     const revision = newAgentRevision(profile, this.clock());
-    this.database.exec('BEGIN IMMEDIATE');
+    const ownsTransaction = !this.database.isTransaction;
+    if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
     try {
       const agent = this.getAgentRow(agentId);
       if (!agent) throw new AgentNotFoundError();
@@ -672,9 +675,9 @@ export class SqliteTaskStore implements TaskStore {
       }
       this.insertAgentRevision(agentId, revision);
       this.database.prepare('UPDATE agents SET current_revision_id = ? WHERE id = ?').run(revision.id, agentId);
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
     return this.getAgent(agentId)!;
@@ -714,7 +717,8 @@ export class SqliteTaskStore implements TaskStore {
   }
 
   applyAgentRevision(agentId: string, revisionId: string, expectedRevisionId: string): AgentDetail {
-    this.database.exec('BEGIN IMMEDIATE');
+    const ownsTransaction = !this.database.isTransaction;
+    if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
     try {
       const agent = this.getAgentRow(agentId);
       if (!agent) throw new AgentNotFoundError();
@@ -734,16 +738,17 @@ export class SqliteTaskStore implements TaskStore {
       this.insertAgentRevision(agentId, revision);
       this.database.prepare('UPDATE agents SET current_revision_id = ? WHERE id = ?')
         .run(revision.id, agentId);
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
     return this.getAgent(agentId)!;
   }
 
   setDefaultAgent(agentId: string | null): string | null {
-    this.database.exec('BEGIN IMMEDIATE');
+    const ownsTransaction = !this.database.isTransaction;
+    if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
     try {
       if (agentId !== null) {
         const agent = this.getAgentRow(agentId);
@@ -751,9 +756,9 @@ export class SqliteTaskStore implements TaskStore {
         if (agent.archived) throw new AgentConflictError('Archived Agents cannot be the default.');
       }
       this.database.prepare('UPDATE agent_state SET default_agent_id = ? WHERE singleton = 1').run(agentId);
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
     return agentId;
@@ -801,8 +806,9 @@ export class SqliteTaskStore implements TaskStore {
     event: TaskEventInput,
     patch: { readonly output?: string; readonly error?: string } = {},
   ): TaskSnapshot {
+    const ownsTransaction = !this.database.isTransaction;
     try {
-      this.database.exec('BEGIN IMMEDIATE');
+      if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
       const current = this.getTask(taskId);
       if (!current) throw new TaskNotFoundError();
       this.database.prepare(`
@@ -819,9 +825,9 @@ export class SqliteTaskStore implements TaskStore {
         taskId,
       );
       this.insertEvent(event);
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
     return this.getTask(taskId)!;
@@ -992,8 +998,9 @@ export class SqliteTaskStore implements TaskStore {
   }
 
   resetTask(taskId: string, attempt: number, event: TaskEventInput): TaskSnapshot {
+    const ownsTransaction = !this.database.isTransaction;
     try {
-      this.database.exec('BEGIN IMMEDIATE');
+      if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
       const current = this.getTask(taskId);
       if (!current) throw new TaskNotFoundError();
       this.database.prepare(`
@@ -1001,9 +1008,9 @@ export class SqliteTaskStore implements TaskStore {
         WHERE id = ?
       `).run(attempt, taskId);
       this.insertEvent(event);
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
     return this.getTask(taskId)!;
@@ -1014,41 +1021,44 @@ export class SqliteTaskStore implements TaskStore {
     event: TaskEventInput,
     partialOutput: string,
   ): TaskSnapshot {
+    const ownsTransaction = !this.database.isTransaction;
     try {
-      this.database.exec('BEGIN IMMEDIATE');
+      if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
       const current = this.getTask(taskId);
       if (!current) throw new TaskNotFoundError();
       this.database.prepare('UPDATE tasks SET partial_output = ? WHERE id = ?')
         .run(partialOutput, taskId);
       this.insertEvent(event);
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
     return this.getTask(taskId)!;
   }
 
   recordEvent(taskId: string, event: TaskEventInput): TaskSnapshot {
+    const ownsTransaction = !this.database.isTransaction;
     try {
-      this.database.exec('BEGIN IMMEDIATE');
+      if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
       const current = this.getTask(taskId);
       if (!current) throw new TaskNotFoundError();
       this.insertEvent(event);
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
     return this.getTask(taskId)!;
   }
 
   createToolRequest(input: ToolRequestCreateInput): ToolRequestCreateResult {
+    const ownsTransaction = !this.database.isTransaction;
     try {
-      this.database.exec('BEGIN IMMEDIATE');
+      if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
       const existing = this.toolRequestByIdempotencyKey(input.idempotencyKey);
       if (existing) {
-        this.database.exec('COMMIT');
+        if (ownsTransaction) this.database.exec('COMMIT');
         return Object.freeze({ record: existing, created: false });
       }
       this.database.prepare(`
@@ -1071,9 +1081,9 @@ export class SqliteTaskStore implements TaskStore {
       );
       this.insertEvent(input.requestedEvent);
       this.insertEvent(input.approvalRequiredEvent);
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
     return Object.freeze({ record: this.getToolRequest(input.id)!, created: true });
@@ -1087,12 +1097,13 @@ export class SqliteTaskStore implements TaskStore {
 
   decideToolRequest(requestId: string, input: ToolRequestDecisionInput): ToolRequestDecisionResult {
     let transactionOpen = true;
+    const ownsTransaction = !this.database.isTransaction;
     try {
-      this.database.exec('BEGIN IMMEDIATE');
+      if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
       const row = this.database.prepare('SELECT * FROM tool_requests WHERE id = ?')
         .get(requestId) as ToolRequestRow | undefined;
       if (!row) {
-        this.database.exec('COMMIT');
+        if (ownsTransaction) this.database.exec('COMMIT');
         transactionOpen = false;
         throw new ToolRequestNotFoundError();
       }
@@ -1101,14 +1112,14 @@ export class SqliteTaskStore implements TaskStore {
           row.approval_decision === input.decision
           && row.approval_reason_digest === input.reasonDigest
         ) {
-          this.database.exec('COMMIT');
+          if (ownsTransaction) this.database.exec('COMMIT');
           transactionOpen = false;
           return Object.freeze({ record: toToolRequestRecord(row), changed: false });
         }
         const conflict: ToolRequestConflictError = new ToolRequestConflictError(
           'Tool request already has a different decision.',
         );
-        this.database.exec('COMMIT');
+        if (ownsTransaction) this.database.exec('COMMIT');
         transactionOpen = false;
         throw conflict;
       }
@@ -1126,7 +1137,7 @@ export class SqliteTaskStore implements TaskStore {
         requestId,
       );
       this.insertEvent(input.event);
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
       transactionOpen = false;
     } catch (cause) {
       if (transactionOpen) this.database.exec('ROLLBACK');
@@ -1218,12 +1229,13 @@ export class SqliteTaskStore implements TaskStore {
   }
 
   private runConfigurationTransaction(action: () => void): void {
-    this.database.exec('BEGIN IMMEDIATE');
+    const ownsTransaction = !this.database.isTransaction;
+    if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
     try {
       action();
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
   }
