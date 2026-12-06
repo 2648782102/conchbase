@@ -524,3 +524,55 @@ test('a task resumed before the Boss starts reports instead of being rejected', 
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+/**
+ * An orphaned WorkItem from an archived project is not capacity.
+ *
+ * Older Runtime versions wrote work without the execution event, so the owner
+ * cannot be recovered from either the binding map or the event log. The thread
+ * key still names the run; an archived project is proof it will not move.
+ * Without this, a handful of duplicates held every slot forever.
+ */
+test('an orphaned WorkItem under an archived project is ignored', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-orphan-work-'));
+  const taskService = makeTaskService(directory, true);
+  const service = new BossModeService(new InMemoryOrganizationStore(), taskService, {
+    parser: sequentialParser(),
+    waitForTasks: false,
+    schedulerLimits: { globalActive: 1, perProjectActive: 1 },
+    sequentialWorkers: false,
+  });
+  try {
+    await service.submit({ text: 'hire first', idempotencyKey: 'orphan-1' });
+    const first = taskService.store.listTasks()[0]!;
+    const worker = service.organizationStore.get().workers[0]!;
+    const archivedProject = worker.projectId;
+    service.organizationStore.apply({
+      type: 'offboard_worker',
+      expectedSequence: service.organizationStore.get().events.length,
+      projectId: archivedProject,
+      workerId: worker.id,
+    });
+    service.organizationStore.apply({
+      type: 'archive_project',
+      expectedSequence: service.organizationStore.get().events.length,
+      projectId: archivedProject,
+    });
+    // The archived project's WorkItem is still counted by the scheduler.
+    const blocked = taskService.store.platform.listWorkItems()
+      .filter((item) => item.state === 'running' || item.state === 'open' || item.state === 'paused');
+    assert.ok(blocked.length >= 1);
+
+    const second = await service.submit({ text: 'hire second', idempotencyKey: 'orphan-2' });
+    assert.equal(
+      second.executions.filter((entry) => entry.status === 'created-agent').length,
+      1,
+      'a new hire is not starved by an archived project WorkItem',
+    );
+    assert.equal(second.holds.length, 0);
+    assert.ok(first.id.length > 0);
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

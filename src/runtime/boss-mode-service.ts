@@ -1509,15 +1509,43 @@ export class BossModeService {
   private workItemCanRun(workItemId: string): boolean {
     const snapshot = this.store.get();
     const owner = this.ownerOfWorkItem(snapshot, workItemId);
-    /*
-     * A WorkItem with no Boss record at all is not ours to judge: another part
-     * of the Runtime may own it, so it stays counted.
-     */
-    if (!owner) return true;
+    if (!owner) return this.orphanWorkItemCanRun(workItemId);
     const worker = snapshot.workers.find((item) => item.id === owner.workerId);
     if (!worker || ['offboarded', 'ended'].includes(worker.state)) return false;
     const project = snapshot.projects.find((item) => item.id === owner.projectId);
     return project !== undefined && project.state !== 'archived' && project.state !== 'stopped';
+  }
+
+  /**
+   * Decides the owner of a WorkItem the ledger no longer binds.
+   *
+   * Older Runtime versions wrote work before the execution event existed, so a
+   * truly dead item can have no owner anywhere. Treating every such item as
+   * live let a handful of duplicates hold all capacity forever. The thread key
+   * still names the run, so an archived or stopped project — or an offboarded
+   * worker — is enough evidence that nothing will move it again.
+   */
+  private orphanWorkItemCanRun(workItemId: string): boolean {
+    const platform = this.taskService?.store.platform;
+    if (!platform) return true;
+    let threadKey: string;
+    try {
+      threadKey = platform.getWorkItemDetail(workItemId).thread.threadKey;
+    } catch {
+      return true;
+    }
+    const prefix = 'boss:';
+    if (!threadKey.startsWith(prefix)) return true;
+    const parts = threadKey.slice(prefix.length).split(':');
+    const projectId = parts[0];
+    const workerId = parts[1];
+    if (!projectId) return true;
+    const snapshot = this.store.get();
+    const project = snapshot.projects.find((item) => item.id === projectId);
+    if (!project || project.state === 'archived' || project.state === 'stopped') return false;
+    const worker = snapshot.workers.find((item) => item.id === workerId);
+    if (worker && ['offboarded', 'ended'].includes(worker.state)) return false;
+    return true;
   }
 
   /**
