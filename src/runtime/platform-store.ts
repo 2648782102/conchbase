@@ -602,7 +602,9 @@ export class SqlitePlatformStore implements PlatformStore {
   }
 
   private transaction<T>(action: () => T): T {
-    if (this.inTransaction) return action();
+    // A Boss turn may already hold the write transaction; joining it is
+    // correct, and issuing BEGIN again throws.
+    if (this.inTransaction || this.database.isTransaction) return action();
     this.database.exec('BEGIN IMMEDIATE');
     this.inTransaction = true;
     try {

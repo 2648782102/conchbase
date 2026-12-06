@@ -32,7 +32,14 @@ export class SqliteWorkStore implements WorkStore {
 
   ingestWorkTrigger(request: WorkTriggerRequest): WorkEnvelope {
     const plan = planDurableWork(request);
-    this.database.exec('BEGIN IMMEDIATE');
+    /*
+     * Ingesting a trigger can happen inside a Boss turn that already holds the
+     * write transaction (it binds a WorkItem before starting the task). Opening
+     * a second one here fails with "cannot start a transaction within a
+     * transaction", so only the outermost caller may own it.
+     */
+    const ownsTransaction = !this.database.isTransaction;
+    if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
     try {
       const existingTrigger = this.database.prepare(
         'SELECT * FROM work_triggers WHERE source_event_id = ?',
@@ -41,7 +48,7 @@ export class SqliteWorkStore implements WorkStore {
         if (existingTrigger.canonical_digest !== plan.trigger.canonicalDigest) {
           throw new WorkConflictError('Trigger id was already ingested with different content.');
         }
-        this.database.exec('COMMIT');
+        if (ownsTransaction) this.database.exec('COMMIT');
         return this.envelope(plan.trigger.sourceEventId, false, false, false);
       }
 
@@ -60,7 +67,7 @@ export class SqliteWorkStore implements WorkStore {
           .run(JSON.stringify(triggerIds), plan.threadKey);
         this.insertTrigger(plan);
         this.insertEvents(plan, ['work.trigger_ingested'], triggerIds.length);
-        this.database.exec('COMMIT');
+        if (ownsTransaction) this.database.exec('COMMIT');
         return this.envelope(plan.trigger.sourceEventId, true, false, true);
       }
 
@@ -127,10 +134,10 @@ export class SqliteWorkStore implements WorkStore {
         );
       }
       this.insertEvents(plan, WORK_EVENT_TYPES, 1);
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
       return this.envelope(plan.trigger.sourceEventId, true, true, false);
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
   }
