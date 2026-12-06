@@ -689,7 +689,6 @@ export class BossModeService {
       }
     }
     this.currentDeferredStarts = deferredStarts;
-    process.stderr.write(`[exec] ${JSON.stringify(executions.map((e) => [e.action.type, e.status, e.detail]))} deferred=${[...deferredStarts].join(',')} created=${createdWorkers.length}\n`);
 
     const publishAccepted = () => {
       if (acceptedPublished) return;
@@ -1769,6 +1768,18 @@ export class BossModeService {
    */
   private workItemCanRun(workItemId: string): boolean {
     const snapshot = this.store.get();
+    /*
+     * A worker in `reporting` has delivered its result and is waiting for the
+     * next instruction: its WorkItem is finished business even when the
+     * settle pass has not closed it. Counting it made every later hire in that
+     * project answer "project-limit" — a live project with three reported
+     * workers could not start a fourth run.
+     */
+    const reportingOwner = this.ownerOfWorkItem(snapshot, workItemId);
+    if (reportingOwner) {
+      const owner = snapshot.workers.find((item) => item.id === reportingOwner.workerId);
+      if (owner?.state === 'reporting') return false;
+    }
     /*
      * A finished task that never closed its WorkItem is not capacity. This is
      * the common shape after a re-run: the new task has succeeded, the item is
