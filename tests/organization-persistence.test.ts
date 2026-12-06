@@ -246,3 +246,58 @@ test('replaying history is not blocked by the new worker limit', () => {
     }
   });
 });
+
+/**
+ * Two writers in the same process must not derive the same sequence.
+ *
+ * A Boss turn and its background settle overlap: both read the current event
+ * count before either inserted, produced the same number, and the second
+ * insert failed on the primary key — a spurious "execution failed" for an
+ * action that really landed.
+ */
+test('interleaved applies do not collide on the event sequence', () => {
+  withTemporaryDirectory((directory) => {
+    const store = new SqliteTaskStore(path.join(directory, 'runtime.sqlite'));
+    try {
+      const organization = store.organization;
+      const projectId = organization.get().projects.at(-1)?.id ?? 'project_probe';
+      const pending = Array.from({ length: 8 }, (_, index) => ({
+        type: 'record_intent' as const,
+        expectedSequence: 0,
+        projectId,
+        intentId: `int_race_${index}`,
+        bodyDigest: 'sha256:race',
+        actionCount: 0,
+      }));
+      /*
+       * Two callers each read the count, then both write. `apply` must re-read
+       * inside its own transaction, or the second insert reuses the first's
+       * sequence and the primary key rejects it.
+       */
+      const snapshotA = organization.get();
+      const snapshotB = organization.get();
+      assert.equal(snapshotA.events.length, snapshotB.events.length);
+      organization.apply({ ...pending[0]!, expectedSequence: snapshotA.events.length });
+      /*
+       * The stale `expectedSequence` may legitimately be rejected — that is a
+       * clean conflict. What must never happen is the primary-key failure a
+       * caller cannot diagnose, so that specific error is the assertion.
+       */
+      try {
+        organization.apply({ ...pending[1]!, expectedSequence: snapshotB.events.length });
+      } catch (cause) {
+        assert.doesNotMatch(String((cause as Error).message), /UNIQUE constraint failed/);
+      }
+      for (const action of pending.slice(2)) {
+        organization.apply({
+          ...action,
+          expectedSequence: organization.get().events.length,
+        });
+      }
+      const sequences = organization.get().events.map((event) => event.sequence);
+      assert.equal(new Set(sequences).size, sequences.length, 'event sequences must be unique');
+    } finally {
+      store.close();
+    }
+  });
+});

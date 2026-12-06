@@ -76,21 +76,30 @@ export class SqliteOrganizationStore implements OrganizationStore {
     if (JSON.stringify(action).length > MAX_PERSISTED_ACTION_LENGTH) {
       throw new OrganizationValidationError('Organization action is too large to persist.');
     }
-    const snapshot = this.get();
-    const next = applyOrganizationAction(snapshot, action);
-    const event = next.events.at(-1);
-    if (!event) throw new Error('Organization action did not produce an event.');
+    /*
+     * Read the snapshot inside the same exclusive transaction that writes it.
+     *
+     * Two writers used to run this sequence separately: each read the current
+     * length, both derived the same next number, and the second insert failed
+     * on the primary key. A Boss turn and its background settle can overlap
+     * exactly like that, and the reply then reported a spurious failure for an
+     * action that had already been recorded.
+     */
     const ownsTransaction = !this.inTransaction();
     if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
     try {
+      const snapshot = this.get();
+      const next = applyOrganizationAction(snapshot, action);
+      const event = next.events.at(-1);
+      if (!event) throw new Error('Organization action did not produce an event.');
       this.database.prepare('INSERT INTO organization_actions (sequence, action) VALUES (?, ?)')
         .run(event.sequence, JSON.stringify(action));
       if (ownsTransaction) this.database.exec('COMMIT');
+      return next;
     } catch (cause) {
       if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
-    return next;
   }
 
   events(limit?: number): readonly OrganizationEvent[] {
