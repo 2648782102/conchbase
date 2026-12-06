@@ -124,6 +124,15 @@ test('a tool result carries its evidence facts into the executed event', async (
     assert.equal(typeof executed.data['evidence.path'], 'string');
     assert.equal(typeof executed.data['evidence.totalEntries'], 'number');
     assert.ok(Number(executed.data.evidenceFacts) > 0, 'the count agrees with the facts present');
+    /*
+     * Coverage is recorded from the trace, not from the model's prose: a
+     * correct number that was guessed after two reads must be distinguishable
+     * from one that actually looked at each file.
+     */
+    const coverage = service.store.listEvents(null)
+      .find((event) => event.taskId === task.id && event.type === ('agent_loop.evidence_coverage' as never));
+    assert.ok(coverage, 'the coverage record exists');
+    assert.equal(coverage.data.distinctTargets, 1, 'one distinct path was read');
   } finally {
     service.close();
     rmSync(directory, { recursive: true, force: true });

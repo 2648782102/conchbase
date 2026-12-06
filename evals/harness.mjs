@@ -156,6 +156,15 @@ async function runTask({ base, workspace, task }) {
   }
   const elapsedMs = Date.now() - started;
   const activity = final?.activity ?? [];
+  /*
+   * Evidence coverage comes from the Runtime trace, not from the model. A task
+   * may assert "it really looked at N files"; without this, a model that guesses
+   * a correct number after two reads scores the same as a real audit.
+   */
+  const events = await call(base, 'GET', '/v1/events').catch(() => ({ events: [] }));
+  const coverage = (events.events ?? [])
+    .filter((event) => event.taskId === final?.taskId && event.type === 'agent_loop.evidence_coverage')
+    .at(-1)?.data?.distinctTargets ?? 0;
   await call(base, 'POST', `/v1/agents/${agentId}/archive`, {}).catch(() => undefined);
   return {
     state: final?.state ?? 'timeout',
@@ -165,6 +174,7 @@ async function runTask({ base, workspace, task }) {
     turns: activity.filter((entry) => entry.kind === 'turn').length,
     toolCalls: activity.filter((entry) => entry.kind === 'tool').length,
     approvals: activity.filter((entry) => entry.kind === 'approval').length,
+    distinctTargets: coverage,
     activity: activity.map((entry) => `${entry.kind}:${entry.state}:${entry.label ?? ''}`),
     workspace: snapshotWorkspace(workspace),
   };

@@ -58,6 +58,7 @@ export type TaskEventType =
   | 'agent_loop.turn_completed'
   | 'agent_loop.tool_requested'
   | 'agent_loop.tool_executed'
+  | 'agent_loop.evidence_coverage'
   | 'agent_loop.tool_reused'
   | 'agent_loop.tool_failed'
   | 'agent_loop.approval_requested'
@@ -154,6 +155,7 @@ export const TASK_TRANSITIONS: Readonly<Record<TaskEventType, TaskTransition>> =
   'agent_loop.turn_completed': { state: 'running', eventType: 'agent_loop.turn_completed' },
   'agent_loop.tool_requested': { state: 'running', eventType: 'agent_loop.tool_requested' },
   'agent_loop.tool_executed': { state: 'running', eventType: 'agent_loop.tool_executed' },
+  'agent_loop.evidence_coverage': { state: 'running', eventType: 'agent_loop.evidence_coverage' },
   'agent_loop.tool_reused': { state: 'running', eventType: 'agent_loop.tool_reused' },
   'agent_loop.tool_failed': { state: 'running', eventType: 'agent_loop.tool_failed' },
   'agent_loop.approval_requested': { state: 'waiting_approval', eventType: 'agent_loop.approval_requested' },

@@ -1600,14 +1600,50 @@ export class TaskService {
       return;
     }
     if (turn.kind !== 'final') throw new Error('Unsupported model turn.');
+    /*
+     * Record what the answer actually stands on.
+     *
+     * A worker that reports "12 files, sum 612" after two reads produced the
+     * right number by luck; nothing in the trace could tell that apart from a
+     * real audit. The outcome event now carries how many distinct read targets
+     * were touched, so a claim of breadth can be checked against evidence
+     * instead of trusted from prose.
+     */
     this.store.transitionTask(
       task.id,
       'succeeded',
       this.eventInput(task, 'task.completed', 'succeeded', task.attempt),
       { output: turn.output },
     );
+    /*
+     * After the terminal transition, so `task.completed` stays the last event a
+     * consumer keys on; the coverage record is bookkeeping about how the answer
+     * was reached, not part of the lifecycle.
+     */
+    this.recordEvidenceCoverage(task);
     this.store.saveLoopState(task.id, null);
     this.notifyChange(task.id);
+  }
+
+
+  /**
+   * Records how many distinct files the turn actually read.
+   *
+   * Derived from `agent_loop.tool_executed` evidence, not from the model's
+   * prose. `distinctTargets` is what lets a reviewer test "did it really look
+   * at everything it claims" without reading the whole transcript.
+   */
+  private recordEvidenceCoverage(task: TaskSnapshot): void {
+    const targets = new Set<string>();
+    for (const event of this.store.listEvents(null)) {
+      if (event.taskId !== task.id) continue;
+      if (event.type !== 'agent_loop.tool_executed') continue;
+      const value = event.data['evidence.path'];
+      if (typeof value === 'string' && value.length > 0) targets.add(value);
+    }
+    this.recordLoopEvent(task, 'agent_loop.evidence_coverage', 'running', {
+      distinctTargets: targets.size,
+    });
   }
 
   private maxToolCallsPerTurn(): number {
@@ -1981,6 +2017,15 @@ export class TaskService {
       throw new Error('Provider tool-call observation is not actionable in this runtime slice.');
     }
     if (turn.kind !== 'final') throw new Error('Unsupported model turn.');
+    /*
+     * Record what the answer actually stands on.
+     *
+     * A worker that reports "12 files, sum 612" after two reads produced the
+     * right number by luck; nothing in the trace could tell that apart from a
+     * real audit. The outcome event now carries how many distinct read targets
+     * were touched, so a claim of breadth can be checked against evidence
+     * instead of trusted from prose.
+     */
     this.store.transitionTask(
       task.id,
       'succeeded',
