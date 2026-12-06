@@ -1655,7 +1655,8 @@ export class BossModeService {
         agentRevisionId: agent.currentRevisionId,
       }));
       return true;
-    } catch {
+    } catch (cause) {
+      process.stderr.write(`[resume-agent] ${workerId} failed: ${boundedError(cause)}\n`);
       return false;
     }
   }
