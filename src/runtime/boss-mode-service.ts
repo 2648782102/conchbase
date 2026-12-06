@@ -232,6 +232,7 @@ export class BossModeService {
     this.workerSliceIterations = options.workerSliceIterations ?? 0;
     this.sequentialWorkers = options.sequentialWorkers !== false;
     this.restoreRecords();
+    this.completeSettledWorkItems();
     this.resumeStrandedWorkers();
     this.watchOutOfBandWorkers();
     this.coordinator = new OrganizationCoordinator(store, {
