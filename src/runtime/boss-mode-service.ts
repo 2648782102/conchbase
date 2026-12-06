@@ -1477,6 +1477,67 @@ export class BossModeService {
   }
 
   /**
+   * Whether one more piece of work may start in a project.
+   *
+   * Used for a re-run, whose WorkItem does not exist yet. A synthetic `open`
+   * entry stands in for it, so the same pure scheduler decides: if it would
+   * admit that entry, capacity exists for the real one that will follow.
+   */
+  private admitNewWorkForProject(projectId: string): {
+    admitted: boolean;
+    reason: HoldReason;
+  } {
+    const platform = this.taskService?.store.platform;
+    if (!platform) return { admitted: true, reason: 'global-limit' };
+    const interactive = this.store.get().attentionRequests
+      .some((request) => request.state === 'open' && request.projectId === projectId);
+    const projectFor = (id: string): string => {
+      for (const record of this.workerExecutions.values()) {
+        if (record.workItemId === id) return record.projectId;
+      }
+      return projectId;
+    };
+    const running = platform.listWorkItems()
+      .filter((item) => item.state === 'running')
+      .filter((item) => this.workItemCanRun(item.id));
+    const pending = platform.listWorkItems()
+      .filter((item) => item.state === 'open' || item.state === 'paused')
+      .filter((item) => this.workItemCanRun(item.id));
+    const work = [
+      ...running.map((item, index) => ({
+        workItemId: item.id,
+        projectId: projectFor(item.id),
+        state: 'running' as const,
+        priority: 'normal' as const,
+        enqueueSequence: index,
+      })),
+      ...pending.map((item, index) => ({
+        workItemId: item.id,
+        projectId: projectFor(item.id),
+        state: item.state as 'open' | 'paused',
+        priority: 'normal' as const,
+        enqueueSequence: running.length + index,
+      })),
+      {
+        workItemId: 'work_reentry_probe',
+        projectId,
+        state: 'open' as const,
+        priority: interactive ? 'interactive' as const : 'normal' as const,
+        enqueueSequence: running.length + pending.length,
+      },
+    ];
+    const scheduled = scheduleGlobalWork(work, this.schedulerLimits);
+    const decision = scheduled.decisions.find((item) => item.workItemId === 'work_reentry_probe');
+    if (decision?.type !== 'start') {
+      return { admitted: false, reason: decision?.type === 'hold' ? decision.reason : 'global-limit' };
+    }
+    if ((this.taskService?.availableModelSlots ?? 1) <= 0) {
+      return { admitted: false, reason: 'model-slot-limit' };
+    }
+    return { admitted: true, reason: 'global-limit' };
+  }
+
+  /**
    * Asks the pure global scheduler whether one worker's open WorkItem may
    * start now, given every other WorkItem's current state. Only a `start`
    * decision for this work item admits the dispatch; a `hold` leaves it open.
@@ -1487,6 +1548,23 @@ export class BossModeService {
   } {
     const platform = this.taskService?.store.platform;
     if (!platform) return { admitted: true, reason: 'global-limit' };
+    /*
+     * A re-run of a worker that already reported points at its finished
+     * WorkItem. That item is not in the scheduler's set at all, so asking about
+     * it could only answer "hold" — a false global-limit that silently skipped
+     * every "rerun this employee" turn. The WorkItem a re-run will actually use
+     * does not exist yet; it is created after admission, so measure the
+     * project's capacity instead.
+     */
+    let currentState: string | undefined;
+    try {
+      currentState = platform.getWorkItemDetail(workItemId).workItem.state;
+    } catch {
+      currentState = undefined;
+    }
+    if (currentState === 'completed' || currentState === 'cancelled') {
+      return this.admitNewWorkForProject(projectId);
+    }
     const interactiveProjects = new Set(
       this.store.get().attentionRequests
         .filter((request) => request.state === 'open')
@@ -1813,10 +1891,35 @@ export class BossModeService {
     }
   }
 
-  /** Moves one worker to `running` in the ledger, exactly once. */
+  /**
+   * Moves one worker to `running` in the ledger, exactly once.
+   *
+   * `reporting` is the normal state after a worker has answered, and re-running
+   * it is a first-class operation. The contract refuses to start from
+   * `reporting`, so without this the task would run while the ledger and the
+   * board still said the employee was finished.
+   */
   private recordStart(record: WorkerExecutionRecord): void {
     const worker = this.store.get().workers.find((item) => item.id === record.workerId);
-    if (!worker || !['authorized', 'idle'].includes(worker.state)) return;
+    if (!worker || !['authorized', 'idle', 'reporting'].includes(worker.state)) return;
+    if (worker.state === 'reporting') {
+      /*
+       * The contract only starts `authorized`/`idle`. `reporting` means the
+       * previous answer has been delivered, so close that run with a `waiting`
+       * report first; the worker is then `idle` and the start below is legal.
+       * Without this the task ran while the board kept saying "reported", and a
+       * second rerun was refused outright.
+       */
+      applyAction(this.store, {
+        type: 'report_worker',
+        expectedSequence: this.store.get().events.length,
+        projectId: record.projectId,
+        workerId: record.workerId,
+        reportId: `rpt_${reference(`rerun:${record.taskId}:${this.store.get().events.length}`)}`,
+        state: 'waiting',
+        summaryDigest: digest(`rerun-pending:${record.taskId}`),
+      });
+    }
     applyAction(this.store, {
       type: 'start_worker',
       expectedSequence: this.store.get().events.length,

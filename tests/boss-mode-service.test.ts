@@ -1469,3 +1469,35 @@ test('a no-action turn corrects a reply that claims it dispatched work', async (
     await taskService2.stop();
   });
 });
+
+/**
+ * Re-running a worker that already answered is a normal operation.
+ *
+ * Two independent bugs made it impossible: admission asked the scheduler about
+ * the finished WorkItem (not in the scheduler's set, so "global-limit"), and
+ * the contract refuses to start from `reporting`. The turn then reported a
+ * dispatch that never happened, which is exactly what a live session did.
+ */
+test('a worker that already reported can be re-run', async () => {
+  await withService(async (service, directory) => {
+    const first = await service.submit({ text: '开项目并派活', idempotencyKey: 'rerun-1' });
+    assert.equal(first.state, 'accepted');
+    assert.equal(service.organizationStore.get().workers[0]?.state, 'reporting');
+
+    const second = await service.submit({
+      text: '让同一个员工再跑一遍',
+      idempotencyKey: 'rerun-2',
+    });
+    const start = second.executions.find((execution) => execution.action.type === 'start_worker');
+    assert.equal(start?.status, 'dispatched', `rerun was not dispatched: ${start?.detail ?? 'missing'}`);
+    assert.equal(second.holds.length, 0);
+    assert.equal(service.organizationStore.get().workers[0]?.state, 'reporting');
+
+    const third = await service.submit({
+      text: '再跑一遍',
+      idempotencyKey: 'rerun-3',
+    });
+    const startAgain = third.executions.find((execution) => execution.action.type === 'start_worker');
+    assert.equal(startAgain?.status, 'dispatched', 'a second rerun must also dispatch');
+  });
+});
