@@ -1774,6 +1774,13 @@ test('offboarding a worker cancels the task it is running', async () => {
       `the running task must stop, got ${after?.state}`,
     );
     assert.equal(store.get().workers[0]?.state, 'offboarded');
+    // A second dismissal is a no-op, not a failed turn.
+    const again = await service.submit({ text: '再辞退一次', idempotencyKey: 'dismiss-3' });
+    assert.equal(
+      again.executions.some((execution) => execution.status === 'failed' && execution.action.type === 'offboard_worker'),
+      false,
+      'a repeat dismissal must be skipped, not failed',
+    );
     resolveHeld();
   } finally {
     await taskService.stop();

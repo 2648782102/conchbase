@@ -910,6 +910,22 @@ export class BossModeService {
     }
     if (action.type === 'offboard_worker') {
       /*
+       * Dismissing someone already gone is not an error. Models routinely list
+       * the same offboard twice (explicit step plus a lifecycle step), and
+       * turning the second into a failure marked an otherwise correct turn as
+       * failed — including the turn that really did dismiss the worker.
+       */
+      const current = this.store.get().workers.find((item) => item.id === action.workerId);
+      if (current && ['offboarded', 'ended'].includes(current.state)) {
+        this.archiveWorkerAgent(action.workerId);
+        context.executions.push(Object.freeze({
+          action,
+          status: 'skipped' as const,
+          detail: `Worker is already ${current.state}; nothing left to dismiss.`,
+        }));
+        return;
+      }
+      /*
        * Offboarding must actually stop the employee.
        *
        * The ledger marked the worker offboarded and archived its Agent, but the
