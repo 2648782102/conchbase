@@ -613,6 +613,7 @@ export class BossModeService {
      */
     const dispatchless = !direct.actions.some((action) =>
       action.type === 'create_agent' || action.type === 'start_worker' || action.type === 'resume_worker');
+    process.stderr.write(`[diag] src=${submission.source} n=${direct.actions.length} types=${direct.actions.map((a)=>a.type).join(',')} dis=${dispatchless} req=${requestsImmediateExecution(submission.text)}\n`);
     if (dispatchless
       && submission.source === 'agent-chat'
       && requestsImmediateExecution(submission.text)) {
