@@ -1655,6 +1655,7 @@ export class BossModeService {
     ];
     const scheduled = scheduleGlobalWork(work, this.schedulerLimits);
     const decision = scheduled.decisions.find((item) => item.workItemId === 'work_reentry_probe');
+    process.stderr.write(`[schedA] ${JSON.stringify(work.map((w) => [w.workItemId.slice(0,12), w.projectId, w.state]))} limits=${JSON.stringify(this.schedulerLimits)}\n`);
     if (decision?.type !== 'start') {
       return { admitted: false, reason: decision?.type === 'hold' ? decision.reason : 'global-limit' };
     }
