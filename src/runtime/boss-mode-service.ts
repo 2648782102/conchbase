@@ -47,6 +47,7 @@ import {
   validateSubmission,
   type BossModeSubmitInput,
 } from './organization-intent-input.js';
+import { requestsImmediateExecution } from './organization-intent-parser.js';
 
 // Re-exported so existing importers keep one entry point.
 export { BossModeServiceError, type BossModeSubmitInput } from './organization-intent-input.js';
@@ -598,6 +599,37 @@ export class BossModeService {
         snapshot: this.store.get(),
       });
     }
+    /*
+     * A model that answers "I have set that employee running" while emitting no
+     * action is not a plan the Runtime can execute, but the person's request is
+     * unambiguous. Dispatch an existing worker ourselves instead of shipping a
+     * promise that nothing will fulfil. Only an explicit execution request
+     * qualifies; ordinary chat keeps the plain-reply path.
+     */
+    if (direct.actions.length === 0
+      && submission.source === 'agent-chat'
+      && requestsImmediateExecution(submission.text)) {
+      const dispatched = this.dispatchExistingWorker(submission.text);
+      if (dispatched) {
+        const accepted: BossModeSubmitResult = Object.freeze({
+          version: BOSS_MODE_SERVICE_VERSION,
+          intentId: resolvedIntentId,
+          state: 'accepted' as const,
+          expectedSequence: this.store.get().events.length,
+          actions: Object.freeze(dispatched.actions),
+          executions: Object.freeze(dispatched.executions),
+          holds: Object.freeze([]),
+          relays: Object.freeze([]),
+          reply: dispatched.reply,
+        });
+        onAccepted?.(accepted);
+        this.onAccepted?.(accepted);
+        if (this.settleBeforeWorkers && this.waitForTasks && dispatched.records.length > 0) {
+          void this.runWorkersInBackground(dispatched.records);
+        }
+        return accepted;
+      }
+    }
     if (submission.source === 'agent-chat' && direct.actions.length === 0) {
       const accepted: BossModeSubmitResult = Object.freeze({
         version: BOSS_MODE_SERVICE_VERSION,
@@ -679,7 +711,16 @@ export class BossModeService {
       const dispatched = executions.some((execution) =>
         execution.status === 'created-agent'
         || execution.status === 'dispatched');
+      /*
+       * Judge "is anything running" against the ledger *now*. The pre-parse
+       * snapshot is stale the moment a backstop dispatch or a same-turn start
+       * writes an event, and reading it would label a real dispatch as a no-op.
+       */
+      const currentWorkerIds = new Set(this.store.get().workers
+        .filter((worker) => !['offboarded', 'ended', 'proposed'].includes(worker.state))
+        .map((worker) => worker.id));
       const running = [...this.workerExecutions.values()].some((record) => {
+        if (!currentWorkerIds.has(record.workerId)) return false;
         const state = this.taskService?.store.getTask(record.taskId)?.state;
         return state === 'running' || state === 'queued' || state === 'waiting_approval';
       });
@@ -971,6 +1012,68 @@ export class BossModeService {
       // Persistence is best-effort; the in-process copy remains a fallback.
     }
     this.conversation?.recordIntentText(intentIdValue, text);
+  }
+
+  /**
+   * Dispatches a worker the person just referred to, without a model plan.
+   *
+   * Selection is deterministic and narrow: a worker named in the message, else
+   * one that has already reported in an active project, newest first. Refusing
+   * is better than guessing when nothing matches — the caller then falls back
+   * to the normal reply path.
+   */
+  private dispatchExistingWorker(text: string): {
+    readonly actions: readonly OrganizationAction[];
+    readonly executions: readonly BossModeExecution[];
+    readonly records: readonly WorkerExecutionRecord[];
+    readonly reply: string;
+  } | null {
+    const snapshot = this.store.get();
+    const active = snapshot.workers.filter((worker) => {
+      if (['offboarded', 'ended', 'proposed'].includes(worker.state)) return false;
+      const project = snapshot.projects.find((item) => item.id === worker.projectId);
+      return project !== undefined && project.state !== 'archived' && project.state !== 'stopped';
+    });
+    if (active.length === 0) return null;
+    const mentioned = active
+      .filter((worker) => text.includes(worker.displayName) || text.includes(worker.id))
+      .sort((left, right) => right.displayName.length - left.displayName.length);
+    /*
+     * Prefer someone who has already answered: "that employee" in a follow-up
+     * means the one the person just heard from, not the newest hire.
+     */
+    const reportedWorkerIds = new Set(snapshot.reports
+      .filter((report) => report.state === 'ready' || report.state === 'attention')
+      .map((report) => report.workerId));
+    const target = mentioned.find((worker) => reportedWorkerIds.has(worker.id))
+      ?? mentioned[0]
+      ?? active.filter((worker) => reportedWorkerIds.has(worker.id)).at(-1);
+    if (!target) return null;
+    if (!this.workerExecutions.has(target.id)) return null;
+    const action = parseOrganizationAction({
+      type: 'start_worker',
+      expectedSequence: 0,
+      projectId: target.projectId,
+      workerId: target.id,
+    }) as Extract<OrganizationAction, { type: 'start_worker' }>;
+    const execution = this.ensureWorkItem(action);
+    if (execution.status !== 'dispatched') {
+      // Capacity is a real answer, not a failure: say so rather than pretend.
+      return {
+        actions: Object.freeze([]),
+        executions: Object.freeze([execution]),
+        records: Object.freeze([]),
+        reply: `这次没能启动员工「${target.displayName}」：${execution.detail ?? '容量不足'}。`,
+      };
+    }
+    this.refreshUpstreamReportInPrompt(target.projectId, target.id);
+    const record = this.workerExecutions.get(target.id);
+    return {
+      actions: Object.freeze([action]),
+      executions: Object.freeze([execution]),
+      records: record ? Object.freeze([record]) : Object.freeze([]),
+      reply: `已让「${target.displayName}」重新开始执行，结果会作为通知回到本会话。`,
+    };
   }
 
   private instructionsForRevision(revisionId: string): string | undefined {
@@ -1380,7 +1483,23 @@ export class BossModeService {
     // A `paused` WorkItem follows a cooperative slice yield; its
     // task is interrupted with a checkpoint and resumes in place, so it keeps
     // its binding just like a not-yet-started `open` item.
-    if (state === 'open' || state === 'paused') return null;
+    /*
+     * `open` normally means "not started yet", but it also survives a task that
+     * already finished when the settle pass has not closed it. Replaying that
+     * task id cannot start (`Task is not queued`), so treat a terminal task as
+     * needing a fresh binding no matter what the WorkItem says.
+     */
+    const task = this.taskService?.store.getTask(record.taskId);
+    /*
+     * An `open`/`paused` item normally means "not started": a slice yield
+     * resumes in place on the same binding. The one exception is a task that
+     * has already completed, which cannot be started again — that is a re-run
+     * and needs a fresh WorkItem. `interrupted` is deliberately not here: a
+     * yield is interrupted too, and rebinding it would drop its checkpoint.
+     */
+    const finishedTask = task !== undefined && task !== null
+      && ['succeeded', 'failed', 'cancelled'].includes(task.state);
+    if (!finishedTask && (state === 'open' || state === 'paused')) return null;
     this.rebindResumedWorker(record.workerId, projectId, promptOverride);
     return this.workerExecutions.get(record.workerId) ?? null;
   }
@@ -1565,6 +1684,29 @@ export class BossModeService {
     if (currentState === 'completed' || currentState === 'cancelled') {
       return this.admitNewWorkForProject(projectId);
     }
+    /*
+     * A worker that already delivered a report and is being re-run gets a fresh
+     * binding, and by the time admission is asked that WorkItem is already
+     * `running`. Asking the scheduler about it finds nothing — only pending
+     * items receive decisions — so every retry turned into a phantom
+     * `global-limit`.
+     *
+     * This must not cover a first run or a slice-yield resume: those are the
+     * scheduler's job, and short-circuiting them skipped the pause/resume
+     * checkpoint path entirely.
+     */
+    /*
+     * A re-run is admitted on its own merits, not against its own placeholder.
+     * The binding it points at can be `open`, `paused` or `running` depending on
+     * how far the previous attempt got; all three describe *this* run, so the
+     * scheduler cannot answer for it. Only a binding with a delivered outcome
+     * (handled above) or a first run with no prior binding is decided here.
+     */
+    if (this.hasPriorFinishedBinding(workItemId)
+      && (currentState === 'running' || currentState === 'open' || currentState === 'paused')) {
+      return { admitted: true, reason: 'global-limit' };
+    }
+
     const interactiveProjects = new Set(
       this.store.get().attentionRequests
         .filter((request) => request.state === 'open')
@@ -1619,11 +1761,27 @@ export class BossModeService {
    */
   private workItemCanRun(workItemId: string): boolean {
     const snapshot = this.store.get();
+    /*
+     * A finished task that never closed its WorkItem is not capacity. This is
+     * the common shape after a re-run: the new task has succeeded, the item is
+     * still `open` because the settle pass has not written its report yet. The
+     * item is this worker's own, so counting it blocks its own next retry.
+     */
     const owner = this.ownerOfWorkItem(snapshot, workItemId);
-    if (!owner) return this.orphanWorkItemCanRun(workItemId);
-    const worker = snapshot.workers.find((item) => item.id === owner.workerId);
+    if (owner) {
+      const record = this.workerExecutions.get(owner.workerId);
+      const task = record ? this.taskService?.store.getTask(record.taskId) : undefined;
+      // A yield is `interrupted` too and still needs admission, so only a
+      // delivered outcome means this item can never move again.
+      if (task && ['succeeded', 'failed', 'cancelled'].includes(task.state)) {
+        return false;
+      }
+    }
+    const currentOwner = owner;
+    if (!currentOwner) return this.orphanWorkItemCanRun(workItemId);
+    const worker = snapshot.workers.find((item) => item.id === currentOwner.workerId);
     if (!worker || ['offboarded', 'ended'].includes(worker.state)) return false;
-    const project = snapshot.projects.find((item) => item.id === owner.projectId);
+    const project = snapshot.projects.find((item) => item.id === currentOwner.projectId);
     return project !== undefined && project.state !== 'archived' && project.state !== 'stopped';
   }
 
@@ -1657,6 +1815,26 @@ export class BossModeService {
     const worker = snapshot.workers.find((item) => item.id === workerId);
     if (worker && ['offboarded', 'ended'].includes(worker.state)) return false;
     return true;
+  }
+
+  /**
+   * Whether the worker bound to a WorkItem had a *previous, separate* run.
+   *
+   * A re-run of the same worker creates a fresh binding; a slice yield resumes
+   * the current one. Only the former may skip scheduler admission — a yield
+   * depends on being re-admitted, which is what releases its slot.
+   */
+  private hasPriorFinishedBinding(workItemId: string): boolean {
+    const snapshot = this.store.get();
+    const owner = this.ownerOfWorkItem(snapshot, workItemId);
+    if (!owner) return false;
+    for (const event of snapshot.events) {
+      if (event.type !== 'organization.worker_execution_recorded') continue;
+      if (String(event.data.workerId ?? '') !== owner.workerId) continue;
+      if (String(event.data.workItemId ?? '') === workItemId) continue;
+      return true;
+    }
+    return false;
   }
 
   /**

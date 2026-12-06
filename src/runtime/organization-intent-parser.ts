@@ -389,6 +389,23 @@ export function normalizeBossReply(
     .trim();
 }
 
+/**
+ * Whether the person is explicitly asking for work to run now.
+ *
+ * Used as a deterministic backstop: models sometimes answer "I have put that
+ * employee back to work" while emitting no start at all. The person's intent is
+ * not ambiguous in these phrasings, so the Runtime may act on it directly.
+ */
+export function requestsImmediateExecution(text: string): boolean {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (normalized.length === 0) return false;
+  return /(?:现在|立刻|立即|马上|这就)[^。！？\n]{0,6}(?:执行|做|跑|开始|继续|安排)/
+    .test(normalized)
+    || /(?:必须|务必)[^。！？\n]{0,6}(?:现在|立刻|立即)?[^。！？\n]{0,4}(?:执行|做|跑)/
+      .test(normalized)
+    || /(?:重新?(?:跑|执行)|再跑|重跑|再执行|再试|继续)/.test(normalized);
+}
+
 const parseStructuredResult = parseStructuredOrganizationResult;
 
 function projectName(text: string): string {

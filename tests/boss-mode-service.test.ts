@@ -1538,3 +1538,81 @@ test('a worker is only retired after consecutive failures', async () => {
     assert.notEqual(after?.state, 'offboarded', 'one failure after a success is not a streak');
   });
 });
+
+/**
+ * A model that promises but emits no action must not stall the turn.
+ *
+ * A live Boss turn replied "I have set that employee running" with an action
+ * list of just `record_intent`. The request itself was unambiguous, so the
+ * Runtime now dispatches the named worker rather than shipping the promise.
+ */
+test('an explicit execution request dispatches even when the model emits no action', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-backstop-'));
+  const taskService = createTaskService(path.join(directory, 'runtime.sqlite'), {
+    magpieBaseUrl: 'http://127.0.0.1:3425',
+    defaultModel: 'fixture-model',
+    fetch: (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/v1/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'fixture-model' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+        status: 200, headers: { 'content-type': 'text/event-stream' },
+      });
+    }) as typeof globalThis.fetch,
+  });
+  try {
+    const store = new InMemoryOrganizationStore();
+    let phase = 0;
+    const parser: OrganizationIntentParser = {
+      async parse(input) {
+        if (phase === 0) {
+          phase = 1;
+          return Object.freeze({
+            version: 1 as const,
+            intentId: input.intentId,
+            actions: Object.freeze([
+              parseOrganizationAction({ type: 'open_project', expectedSequence: 0, projectId: 'project_b', originTriggerId: input.intentId }),
+              parseOrganizationAction({ type: 'activate_project', expectedSequence: 1, projectId: 'project_b' }),
+              parseOrganizationAction({
+                type: 'create_agent', expectedSequence: 2, projectId: 'project_b', workerId: 'wrk_b',
+                delegationId: 'del_b', agentRevisionId: 'agr_placeholder', displayName: '复核员',
+                instructionsDigest: 'sha256:x', scope: ['project:b'], capabilities: ['cap_read_context'],
+                model: { providerId: 'magpie', modelId: 'fixture-model' },
+                maxDelegationDepth: 0, ttlEvents: 100,
+              }),
+            ]),
+            relay: 'hired',
+          });
+        }
+        // The failure shape: a confident reply and no action at all.
+        return Object.freeze({
+          version: 1 as const,
+          intentId: input.intentId,
+          actions: Object.freeze([]),
+          relay: '已在安排执行，结果会作为通知回到本会话。',
+        });
+      },
+    };
+    const service = new BossModeService(store, taskService, {
+      parser,
+      settleBeforeWorkers: true,
+      waitForTasks: true,
+    });
+    await service.submit({ source: 'agent-chat', text: '开项目并招人', idempotencyKey: 'backstop-1' });
+    // Wait for the first run to settle: a re-run only makes sense after a
+    // delivered report, and an unsettled first task still owns its WorkItem.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const after = await service.submit({ source: 'agent-chat', text: '让复核员再跑一次，必须现在执行', idempotencyKey: 'backstop-2' });
+    const start = after.executions.find((execution) => execution.action.type === 'start_worker');
+    assert.equal(start?.status, 'dispatched', `the Runtime must dispatch the named worker: ${JSON.stringify({
+      reply: after.reply, exec: after.executions.map((e) => [e.action.type, e.status, e.detail]),
+      workers: store.get().workers.map((w) => [w.displayName, w.state]),
+    })}`);
+    assert.match(after.reply ?? '', /重新开始执行/);
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
