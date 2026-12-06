@@ -689,6 +689,7 @@ export class BossModeService {
       }
     }
     this.currentDeferredStarts = deferredStarts;
+    process.stderr.write(`[trace] parsed=${parsed.actions.map((a) => a.type).join(',')} exec=${JSON.stringify(executions.map((e) => [e.action.type, e.status, e.detail]))}\n`);
 
     const publishAccepted = () => {
       if (acceptedPublished) return;
