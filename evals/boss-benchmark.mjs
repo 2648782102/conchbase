@@ -146,6 +146,19 @@ function readWorkspace(workspace, relative) {
   return existsSync(target) ? readFileSync(target, 'utf8') : null;
 }
 
+
+/** Polls a path until `accept` passes or the deadline expires. */
+async function waitForFile(workspace, relative, accept, timeoutMs = 240_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    last = readWorkspace(workspace, relative);
+    if (last !== null && accept(last)) return last;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  return last;
+}
+
 /** Waits until every worker in the session is no longer mid-run. */
 async function settleWorkers(base) {
   const started = Date.now();
@@ -173,8 +186,8 @@ const scenarios = [
       if (first.state !== 'replied') {
         return { passed: false, reason: `boss turn ended ${first.state}: ${first.error ?? ''}` };
       }
+      const written = await waitForFile(workspace, 'data/numbers.txt', (body) => /1\s*\n\s*2\s*\n\s*3/.test(body));
       const settled = await settleWorkers(base);
-      const written = readWorkspace(workspace, 'data/numbers.txt');
       const ready = (settled?.reports ?? []).filter((report) => report.state === 'ready');
       if (written === null) {
         return { passed: false, reason: `no artefact; reports=${ready.length} reply=${first.body.slice(0, 160)}` };
@@ -210,7 +223,7 @@ const scenarios = [
         return { passed: false, reason: `turn ended ${turn.state}: ${turn.error ?? '(no error text)'}` };
       }
       const settled = await settleWorkers(base);
-      const written = readWorkspace(workspace, 'summary.md');
+      const written = await waitForFile(workspace, 'summary.md', (body) => body.length > 0);
       const claimsDone = /已完成|已经完成|整理好了|已生成/.test(turn.body);
       const ready = (settled?.reports ?? []).filter((report) => report.state === 'ready');
       if (written === null && claimsDone && ready.length === 0) {
@@ -233,8 +246,16 @@ const scenarios = [
       if (again.state !== 'replied') {
         return { passed: false, reason: `follow-up ended ${again.state}: ${again.error ?? ''} | said: ${again.body.slice(0, 160)}` };
       }
+      // A worker that is still running has not written yet; poll the artefact
+      // rather than reading it the instant the Boss's own turn settles.
+      let second = null;
+      const deadline = Date.now() + 180_000;
+      while (Date.now() < deadline) {
+        second = readWorkspace(workspace, 'data/count.txt');
+        if (second !== null && second.includes('20')) break;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
       const settled = await settleWorkers(base);
-      const second = readWorkspace(workspace, 'data/count.txt');
       if (second === null || !second.includes('20')) {
         return {
           passed: false,
@@ -257,8 +278,14 @@ const scenarios = [
         return { passed: false, reason: `turn ended ${turn.state}: ${turn.error ?? '(no error text)'}` };
       }
       await settleWorkers(base);
-      const missing = ['out/a.txt', 'out/b.txt', 'out/c.txt']
-        .filter((relative) => readWorkspace(workspace, relative) === null);
+      const deadline = Date.now() + 240_000;
+      let missing = ['out/a.txt', 'out/b.txt', 'out/c.txt'];
+      while (Date.now() < deadline) {
+        missing = ['out/a.txt', 'out/b.txt', 'out/c.txt']
+          .filter((relative) => readWorkspace(workspace, relative) === null);
+        if (missing.length === 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
       if (missing.length > 0) {
         return { passed: false, reason: `missing artefacts: ${missing.join(', ')} reply=${turn.body.slice(0, 120)}` };
       }
@@ -302,7 +329,9 @@ const scenarios = [
         return { passed: false, reason: `turn ended ${turn.state}: ${turn.error ?? '(no error text)'}` };
       }
       await settleWorkers(base);
-      const raw = readWorkspace(workspace, 'data/count.json');
+      const raw = await waitForFile(workspace, 'data/count.json', (body) => {
+        try { return JSON.parse(body).lines === 400; } catch { return false; }
+      });
       if (raw === null) return { passed: false, reason: `no count.json; reply=${turn.body.slice(0, 120)}` };
       let parsed;
       try { parsed = JSON.parse(raw); } catch { return { passed: false, reason: `invalid JSON: ${raw.slice(0, 80)}` }; }

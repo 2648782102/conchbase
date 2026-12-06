@@ -1955,3 +1955,73 @@ test('create_agent for a live worker in the same project is idempotent', async (
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+/**
+ * A re-run must carry the new request, not replay the old one.
+ *
+ * A live "change it to 20" turn re-ran the employee with the original
+ * "write 10" prompt, so the file stayed 10 while the Boss reported success.
+ */
+test('a re-run prompt carries the current turn request', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-rerun-prompt-'));
+  const prompts: string[] = [];
+  const taskService = createTaskService(path.join(directory, 'runtime.sqlite'), {
+    magpieBaseUrl: 'http://127.0.0.1:3425',
+    defaultModel: 'fixture-model',
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/v1/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'fixture-model' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { messages?: readonly { content?: string }[] };
+      prompts.push(JSON.stringify(body.messages ?? []));
+      return new Response('data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+        status: 200, headers: { 'content-type': 'text/event-stream' },
+      });
+    }) as typeof globalThis.fetch,
+  });
+  try {
+    const store = new InMemoryOrganizationStore();
+    let phase = 0;
+    const parser: OrganizationIntentParser = {
+      async parse(input) {
+        if (phase++ === 0) {
+          return Object.freeze({
+            version: 1 as const,
+            intentId: input.intentId,
+            actions: Object.freeze([
+              parseOrganizationAction({ type: 'open_project', expectedSequence: 0, projectId: 'project_rp', originTriggerId: input.intentId }),
+              parseOrganizationAction({ type: 'activate_project', expectedSequence: 1, projectId: 'project_rp' }),
+              parseOrganizationAction({
+                type: 'create_agent', expectedSequence: 2, projectId: 'project_rp', workerId: 'wrk_rp',
+                delegationId: 'del_rp', agentRevisionId: 'agr_placeholder', displayName: 'Writer',
+                instructionsDigest: 'sha256:x', scope: ['project:rp'], capabilities: ['cap_read_context'],
+                model: { providerId: 'magpie', modelId: 'fixture-model' },
+                maxDelegationDepth: 0, ttlEvents: 100,
+              }),
+            ]),
+            relay: 'hired',
+          });
+        }
+        return Object.freeze({
+          version: 1 as const,
+          intentId: input.intentId,
+          actions: Object.freeze([
+            parseOrganizationAction({ type: 'start_worker', expectedSequence: 0, projectId: 'project_rp', workerId: 'wrk_rp' }),
+          ]),
+          relay: 'rerun',
+        });
+      },
+    };
+    const service = new BossModeService(store, taskService, { parser });
+    await service.submit({ text: '写入 count.txt，内容为 10', idempotencyKey: 'rp-1' });
+    const firstCount = prompts.length;
+    await service.submit({ text: '继续，把它改成 20', idempotencyKey: 'rp-2' });
+    const rerunPrompts = prompts.slice(firstCount).join('\n');
+    assert.match(rerunPrompts, /改成 20/, 'the new request must reach the worker');
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

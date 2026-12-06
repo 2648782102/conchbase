@@ -220,6 +220,15 @@ export class BossModeService {
    * must stay slower than any single model call so it is not a busy loop.
    */
   private static readonly HELD_SWEEP_MS = 15_000;
+  /**
+   * The person's words for the turn currently executing.
+   *
+   * A re-run that keeps the old task prompt silently repeats the old request:
+   * "change it to 20" produced another "write 10" because the employee's
+   * original instruction was replayed verbatim. The operator's latest ask is
+   * the instruction for the new attempt.
+   */
+  private currentTurnText: string | undefined;
   private turnAdmissionHolds: {
     readonly workItemId: string;
     readonly projectId: string;
@@ -549,6 +558,7 @@ export class BossModeService {
     if (recorded) return recorded;
 
     const snapshot = this.store.get();
+    this.currentTurnText = submission.text;
     this.turnAdmissionHolds = [];
     this.backfillReportTexts();
     this.promoteReportFacts();
@@ -2174,7 +2184,7 @@ export class BossModeService {
       this.capacityHeld.delete(record.workerId);
       // A worker that already ran has a terminal WorkItem. Starting it again
       // must bind a fresh WorkItem and task instead of replaying a finished one.
-      const rebound = this.rebindIfTerminal(record, action.projectId);
+      const rebound = this.rebindIfTerminal(record, action.projectId, this.rerunPrompt(record));
       if (rebound) {
         platform.startWork(rebound.workItemId, 'open');
         this.recordStart(rebound);
@@ -2221,6 +2231,27 @@ export class BossModeService {
       delegationId: delegation.id,
       ttlEvents: 100,
     });
+  }
+
+  /**
+   * The prompt a re-run should use.
+   *
+   * Keeps everything that made the original task correct — role, scope,
+   * output rules — and replaces only the request with what the person just
+   * asked for. `undefined` keeps the old prompt for turns that are not a
+   * re-run.
+   */
+  private rerunPrompt(record: WorkerExecutionRecord): string | undefined {
+    const task = this.taskService?.store.getTask(record.taskId);
+    const latest = this.currentTurnText?.trim();
+    if (!task || !latest) return undefined;
+    return [
+      task.prompt,
+      '',
+      '【本轮新增要求，优先于上面的原始需求】',
+      latest,
+      '按这条最新要求执行；若与原始需求冲突，以这条为准。',
+    ].join('\n');
   }
 
   /**
