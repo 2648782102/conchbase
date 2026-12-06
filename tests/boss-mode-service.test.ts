@@ -1501,3 +1501,40 @@ test('a worker that already reported can be re-run', async () => {
     assert.equal(startAgain?.status, 'dispatched', 'a second rerun must also dispatch');
   });
 });
+
+/**
+ * A past failure must not retire a worker that has since succeeded.
+ *
+ * Retirement used to count every failure ever recorded. Two old failures made
+ * the next unrelated failure the third strike, so a worker that had answered
+ * correctly in between was offboarded mid-rerun.
+ */
+test('a worker is only retired after consecutive failures', async () => {
+  await withService(async (service) => {
+    await service.submit({ text: '开项目并派活', idempotencyKey: 'retire-1' });
+    const worker = service.organizationStore.get().workers[0]!;
+    // Two old failures, then a success: the streak is broken.
+    for (const state of ['failed', 'failed', 'ready'] as const) {
+      service.organizationStore.apply({
+        type: 'report_worker',
+        expectedSequence: service.organizationStore.get().events.length,
+        projectId: worker.projectId,
+        workerId: worker.id,
+        reportId: `rpt_${state}_${service.organizationStore.get().events.length}`,
+        state,
+        summaryDigest: 'sha256:fixture',
+      });
+    }
+    service.organizationStore.apply({
+      type: 'report_worker',
+      expectedSequence: service.organizationStore.get().events.length,
+      projectId: worker.projectId,
+      workerId: worker.id,
+      reportId: 'rpt_new_failure',
+      state: 'failed',
+      summaryDigest: 'sha256:fixture',
+    });
+    const after = service.organizationStore.get().workers.find((item) => item.id === worker.id);
+    assert.notEqual(after?.state, 'offboarded', 'one failure after a success is not a streak');
+  });
+});

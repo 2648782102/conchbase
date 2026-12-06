@@ -1929,16 +1929,24 @@ export class BossModeService {
     this.startedWorkers.add(record.workerId);
   }
 
-  // A worker that fails twice is retired instead of retried forever. This keeps the
-  // project from accumulating stuck workers and stops the "hire a near-identical
-  // replacement" loop that the Boss used to fall into.
+  /**
+   * Retire a worker after two *consecutive* failures.
+   *
+   * Counting every failure it ever had means a worker that failed twice long
+   * ago is offboarded the moment it fails once more, even after successful
+   * answers in between. That turned a recoverable rerun into a lost employee.
+   */
   private autoRetireFailingWorker(record: WorkerExecutionRecord, output: string): void {
     if (/HTTP\s*(401|402|403|429)|quota|billing/i.test(output)) return;
     const snapshot = this.store.get();
     const worker = snapshot.workers.find((item) => item.id === record.workerId);
     if (!worker || worker.state === 'offboarded' || worker.state === 'ended') return;
-    const failures = snapshot.reports.filter((report) =>
-      report.workerId === record.workerId && report.state === 'failed').length;
+    let failures = 0;
+    for (const report of snapshot.reports) {
+      if (report.workerId !== record.workerId) continue;
+      if (report.state === 'failed') failures += 1;
+      else if (report.state !== 'draft' && report.state !== 'waiting') failures = 0;
+    }
     if (failures < 2) return;
     try {
       applyAction(this.store, {
