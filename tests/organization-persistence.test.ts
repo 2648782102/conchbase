@@ -301,3 +301,47 @@ test('interleaved applies do not collide on the event sequence', () => {
     }
   });
 });
+
+/**
+ * A no-op action must not replay the previous event's sequence.
+ *
+ * Activating a delegation that is already active returns the snapshot
+ * unchanged. Persistence used to take `events.at(-1)` anyway, so it inserted
+ * the previous sequence and failed with `UNIQUE constraint failed` on a legal
+ * idempotent call — which a project resume makes every time.
+ */
+test('an idempotent no-op action persists nothing and does not clash', () => {
+  withTemporaryDirectory((directory) => {
+    const store = new SqliteTaskStore(path.join(directory, 'runtime.sqlite'));
+    try {
+      const organization = store.organization;
+      const projectId = 'project_noop';
+      organization.apply({ type: 'open_project', expectedSequence: organization.get().events.length, projectId, originTriggerId: 'int_noop' });
+      organization.apply({ type: 'activate_project', expectedSequence: organization.get().events.length, projectId });
+      organization.apply({
+        type: 'create_agent', expectedSequence: organization.get().events.length,
+        projectId, workerId: 'wrk_noop', delegationId: 'del_noop', agentRevisionId: 'agr_noop',
+        displayName: 'Noop', instructionsDigest: 'sha256:x', scope: ['project:noop'],
+        capabilities: ['cap_read_context'], model: { providerId: 'magpie', modelId: 'fixture-model' },
+        maxDelegationDepth: 0, ttlEvents: 10,
+      });
+      // Activating a delegation that is already active is a no-op.
+      const delegation = organization.get().delegations[0]!;
+      assert.equal(delegation.state, 'active');
+      const before = organization.get().events.length;
+      const after = organization.apply({
+        type: 'activate_delegation',
+        expectedSequence: before,
+        projectId: delegation.projectId,
+        delegationId: delegation.id,
+      });
+      assert.equal(after.events.length, before, 'a no-op must not add an event');
+      assert.equal(
+        new Set(organization.get().events.map((event) => event.sequence)).size,
+        after.events.length,
+      );
+    } finally {
+      store.close();
+    }
+  });
+});

@@ -90,6 +90,14 @@ export class SqliteOrganizationStore implements OrganizationStore {
     try {
       const snapshot = this.get();
       const next = applyOrganizationAction(snapshot, action);
+      /*
+       * Some actions are idempotent: activating a delegation that is already
+       * active returns the snapshot unchanged. Taking `events.at(-1)` then
+       * picked the *previous* event and tried to insert its sequence again,
+       * which surfaced as `UNIQUE constraint failed` on a legal no-op.
+       * No new event means nothing to persist.
+       */
+      if (next.events.length <= snapshot.events.length) return next;
       const event = next.events.at(-1);
       if (!event) throw new Error('Organization action did not produce an event.');
       this.database.prepare('INSERT INTO organization_actions (sequence, action) VALUES (?, ?)')
@@ -98,9 +106,6 @@ export class SqliteOrganizationStore implements OrganizationStore {
       return next;
     } catch (cause) {
       if (ownsTransaction) this.database.exec('ROLLBACK');
-      if (String(cause).includes('UNIQUE constraint failed')) {
-        process.stderr.write(`[seqclash] action=${action.type} expected=${(action as { expectedSequence?: number }).expectedSequence} max=${this.database.prepare('SELECT COALESCE(MAX(sequence),0) AS m FROM organization_actions').get()?.m} tx=${ownsTransaction}\n`);
-      }
       throw cause;
     }
   }
