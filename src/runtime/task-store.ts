@@ -395,8 +395,16 @@ export class SqliteTaskStore implements TaskStore {
     this.clock = options.clock ?? (() => new Date().toISOString());
     this.work = new SqliteWorkStore(this.database);
     this.platform = new SqlitePlatformStore(this.database, this.work);
-    this.organization = new SqliteOrganizationStore(this.database, () => this.isOrganizationBootstrapTransaction);
-    this.agentChat = new SqliteAgentChatStore(this.database, () => this.isOrganizationBootstrapTransaction);
+    /*
+     * Ask SQLite whether a write transaction is already open rather than
+     * tracking a flag. Several layers can hold it (bootstrap, a repository
+     * transaction, a store's own write), and a flag kept in one place misses
+     * the others — the miss surfaced as "cannot start a transaction within a
+     * transaction" and killed the process mid-reply.
+     */
+    const inTransaction = (): boolean => this.database.isTransaction;
+    this.organization = new SqliteOrganizationStore(this.database, inTransaction);
+    this.agentChat = new SqliteAgentChatStore(this.database, inTransaction);
     this.memory = new SqliteAgentMemoryStore(this.database);
     this.schedules = new SqliteScheduleStore(this.database);
     this.localTime = new SqliteLocalTimeStore(this.database);
