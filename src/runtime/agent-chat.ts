@@ -493,7 +493,8 @@ export class AgentChatService {
        * authority. Correct only that narrow historical signature.
        */
       if (record.isBoss && message.author === 'assistant'
-        && message.state === 'failed' && message.error === 'Boss Agent execution failed.'
+        && message.state === 'failed'
+        && (message.error ?? '').startsWith('Boss Agent execution failed')
         && /员工执行完成：\d+ 名中 [1-9]\d* 名成功/.test(message.body)
         && /· 已完成/.test(message.body)
         && !/失败/.test(message.body)) {
@@ -1904,6 +1905,18 @@ export class AgentChatService {
       const waiting = submitted.needsAttention === true;
       const failed = submitted.executions.some((execution) => execution.status === 'failed')
         && submitted.hasWorkerOutcome !== true;
+      /*
+       * Name the failing step. "Boss Agent execution failed." alone hides
+       * whether the refusal came from capacity, a contract transition, or a
+       * provider error, and every diagnosis then starts by reading the ledger.
+       * The detail is already bounded and secret-free, so publish it.
+       */
+      const failureDetail = failed
+        ? submitted.executions
+          .filter((execution) => execution.status === 'failed')
+          .map((execution) => execution.detail?.trim())
+          .find((detail) => detail && detail.length > 0)
+        : undefined;
       const dispatched = submitted.executions.some((execution) => execution.status === 'created-agent');
       this.replaceMessage(record, assistantMessage.id, {
         ...assistantMessage,
@@ -1912,7 +1925,9 @@ export class AgentChatService {
           : `已提交 ${submitted.actions.length} 个 Runtime 可验证动作。`),
         state: failed ? 'failed' : waiting ? 'waiting_attention' : dispatched ? 'organizing' : 'done',
         phase: waiting ? 'human' : dispatched ? 'organization' : 'terminal',
-        error: failed ? 'Boss Agent execution failed.' : null,
+        error: failed
+          ? `Boss Agent execution failed${failureDetail ? `: ${failureDetail.slice(0, 240)}` : '.'}`
+          : null,
         updatedAt: this.now(),
       });
       this.persist(record);
