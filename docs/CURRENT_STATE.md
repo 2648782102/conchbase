@@ -79,30 +79,24 @@ Updated: 2026-11-29
 
 ## Important limitations
 
-- This is still a local personal product. It has no polished installer or
-  production remote pairing experience. Background lifecycle is script-level
-  (`start`/`stop`/`status`/`logs`), not an OS service. Backups now run on a
-  timer (default daily, 7 kept, `CONCHBASE_BACKUP_INTERVAL_MS=0` disables) on
-  the live connection, alongside the manual `backup`/`verify-backup`/
-  `restore-backup` verbs. Restore validates before replacing and keeps the
-  previous database file.
+- This is still a local personal product: no polished installer, and remote
+  pairing is not a finished feature. Background lifecycle is script-level
+  (`start`/`stop`/`status`/`logs`), not an OS service. Backups run on a timer
+  (daily, 7 kept, `CONCHBASE_BACKUP_INTERVAL_MS=0` disables) plus manual
+  `backup`/`verify-backup`/`restore-backup`; restore validates and keeps the
+  previous file.
 - SQLite has a single runtime owner. Multi-process operation and broad crash
   testing are not complete product features.
-- A worker start can be declined for capacity (a busy model slot, or the
-  global/per-project work allowance). The Runtime now keeps such a worker
-  moving: it wakes on task completion, slow-sweeps, and at process start picks
-  up any worker left authorized with a queued task. It also adopts a worker
-  task the task layer resumed on its own, so the run still reports instead of
-  failing because the ledger never saw the start.
+- A worker start declined for capacity (busy model slot, or the global/
+  per-project allowance) is retried on task completion, on a slow sweep, and
+  at process start; a task the task layer resumed on its own is adopted too.
+  Both paths report like a normal start.
 - Provider adapters are verified: `openai-compatible` uses its own endpoint and
-  catalog via `CONCHBASE_PROVIDER_ENDPOINTS`, and `npm run probe:provider`
-  passed catalog, streaming, and failure checks against the local Magpie test
-  models over real HTTP.
+  catalog via `CONCHBASE_PROVIDER_ENDPOINTS`.
 - External side effects are intentionally narrow. Do not assume that a
   capability record or approval record means arbitrary host execution is safe.
 - Pagurus is the console: conversations on the left, a Boss board on the right
-  (workers, projects, attention, reports). A Runtime conversation becomes a
-  journal of Turns and Steps, with replies streamed as they arrive.
+  (workers, projects, attention, reports), with replies streamed live.
 - Real-browser accessibility, packaging, and soak tests need more coverage.
 
 ## Source map
