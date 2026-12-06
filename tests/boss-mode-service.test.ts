@@ -1787,3 +1787,95 @@ test('offboarding a worker cancels the task it is running', async () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+/**
+ * Resuming an archived project revalidates its delegation, and revalidation is
+ * not renewal: after enough events the TTL has passed and resume refused with
+ * "Revalidated delegation has expired", leaving the project permanently
+ * unrecoverable through the Boss.
+ */
+test('an archived project can resume after its delegation expired', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-resume-ttl-'));
+  const taskService = createTaskService(path.join(directory, 'runtime.sqlite'), {
+    magpieBaseUrl: 'http://127.0.0.1:3425',
+    defaultModel: 'fixture-model',
+    fetch: (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/v1/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'fixture-model' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+        status: 200, headers: { 'content-type': 'text/event-stream' },
+      });
+    }) as typeof globalThis.fetch,
+  });
+  try {
+    const store = new InMemoryOrganizationStore();
+    let phase = 0;
+    const parser: OrganizationIntentParser = {
+      async parse(input) {
+        if (phase++ === 0) {
+          return Object.freeze({
+            version: 1 as const,
+            intentId: input.intentId,
+            actions: Object.freeze([
+              parseOrganizationAction({ type: 'open_project', expectedSequence: 0, projectId: 'project_r', originTriggerId: input.intentId }),
+              parseOrganizationAction({ type: 'activate_project', expectedSequence: 1, projectId: 'project_r' }),
+              parseOrganizationAction({
+                type: 'create_agent', expectedSequence: 2, projectId: 'project_r', workerId: 'wrk_r',
+                delegationId: 'del_r', agentRevisionId: 'agr_placeholder', displayName: 'R',
+                instructionsDigest: 'sha256:x', scope: ['project:r'], capabilities: ['cap_read_context'],
+                model: { providerId: 'magpie', modelId: 'fixture-model' },
+                maxDelegationDepth: 0, ttlEvents: 10,
+              }),
+            ]),
+            relay: 'hired',
+          });
+        }
+        return Object.freeze({
+          version: 1 as const,
+          intentId: input.intentId,
+          actions: Object.freeze([
+            parseOrganizationAction({ type: 'resume_project', expectedSequence: 0, projectId: 'project_r', revalidatedDelegationId: 'del_r' }),
+          ]),
+          relay: 'resume',
+        });
+      },
+    };
+    const service = new BossModeService(store, taskService, { parser, waitForTasks: false });
+    await service.submit({ text: 'hire', idempotencyKey: 'resume-1' });
+    // Archive, then let the delegation's TTL pass.
+    service.organizationStore.apply({
+      type: 'offboard_worker',
+      expectedSequence: store.get().events.length,
+      projectId: 'project_r',
+      workerId: 'wrk_r',
+    });
+    service.organizationStore.apply({
+      type: 'archive_project',
+      expectedSequence: store.get().events.length,
+      projectId: 'project_r',
+    });
+    for (let index = 0; index < 60; index += 1) {
+      store.apply({
+        type: 'record_intent',
+        expectedSequence: store.get().events.length,
+        projectId: 'project_r',
+        intentId: `int_pad_${index}`,
+        bodyDigest: 'sha256:pad',
+        actionCount: 0,
+      });
+    }
+    const after = await service.submit({ text: '恢复该项目', idempotencyKey: 'resume-2' });
+    assert.equal(
+      after.executions.some((execution) => execution.status === 'failed'),
+      false,
+      `resume failed: ${JSON.stringify(after.executions.map((e) => [e.action.type, e.status, e.detail]))}`,
+    );
+    assert.equal(store.get().projects.find((item) => item.id === 'project_r')?.state, 'resumed');
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

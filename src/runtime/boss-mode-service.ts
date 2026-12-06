@@ -2549,12 +2549,32 @@ export class BossModeService {
     if (action.type === 'resume_project') {
       const delegation = snapshot.delegations.find((item) => item.projectId === project.id);
       if (!delegation) return Object.freeze({ action, status: 'failed' as const, detail: 'No delegation to revalidate.' });
+      /*
+       * Revalidation is not renewal. A project archived long enough has a
+       * delegation whose event TTL has passed, and `resume_project` refuses an
+       * expired one — so resuming used to fail with "Revalidated delegation
+       * has expired" no matter what the person asked for. Extend first.
+       */
       applyAction(this.store, {
         type: 'activate_delegation',
         expectedSequence: this.store.get().events.length,
         projectId: project.id,
         delegationId: delegation.id,
       });
+      /*
+       * Activate first, then renew: archiving revokes the delegation, and only
+       * an active one can be extended. Doing it the other way round is why the
+       * first attempt failed with "Only an active delegation can be renewed".
+       */
+      if (delegation.expiresAtSequence <= this.store.get().events.length) {
+        applyAction(this.store, {
+          type: 'renew_delegation',
+          expectedSequence: this.store.get().events.length,
+          projectId: project.id,
+          delegationId: delegation.id,
+          ttlEvents: 100,
+        });
+      }
       applyAction(this.store, {
         type: 'resume_project',
         expectedSequence: this.store.get().events.length,
