@@ -46,7 +46,11 @@ const definitions: readonly ToolDefinition[] = Object.freeze([
   Object.freeze({
     id: 'find_files',
     version: 1,
-    description: 'Find files by bounded name pattern inside the workspace.',
+    description: [
+      'Find files by a bounded glob inside the workspace.',
+      'A bare pattern matches file names anywhere; a pattern with "/" matches',
+      'the relative path, so `docs/START_HERE.md` works.',
+    ].join(' '),
     sideEffect: 'read',
     parameters: {
       type: 'object',
@@ -100,6 +104,26 @@ function globToRegExp(pattern: string): RegExp {
   if (pattern.length > 200) throw new ToolRejectedError('invalid_arguments', 'pattern is too long.');
   const escaped = pattern.replaceAll(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*').replaceAll('?', '.');
   return new RegExp(`^${escaped}$`, 'i');
+}
+
+/**
+ * A pattern that names a directory part is matched against the whole relative
+ * path, not just the basename.
+ *
+ * `find_files` documented "bounded name pattern" while every caller reasonably
+ * passes `docs/START_HERE.md`. Matching only `basename` turned that into "no
+ * matching files" for a file that exists, which reads as a broken tool. A
+ * slash is an explicit statement that the caller means a path, so honour it;
+ * bare patterns keep matching names wherever they live.
+ */
+function pathGlobToRegExp(pattern: string): RegExp {
+  if (pattern.length > 200) throw new ToolRejectedError('invalid_arguments', 'pattern is too long.');
+  const escaped = pattern.replaceAll(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replaceAll('**', '\u0000')
+    .replaceAll('*', '[^/]*')
+    .replaceAll('?', '[^/]')
+    .replaceAll('\u0000', '.*');
+  return new RegExp(`^(?:.*/)?${escaped}$`, 'i');
 }
 
 function buildMatcher(pattern: string, mode: 'literal' | 'regex'): (text: string) => boolean {
@@ -279,13 +303,15 @@ export function createLocalSearchTools(options: { root: string }): ToolProvider 
   function findFiles(args: ToolArguments): ToolExecutionResult {
     const relative = optionalString(args, 'path', '.');
     const start = resolveInsideRoot(root, relative);
-    const pattern = globToRegExp(requiredString(args, 'pattern'));
+    const rawPattern = requiredString(args, 'pattern');
+    const pattern = rawPattern.includes('/') ? pathGlobToRegExp(rawPattern) : globToRegExp(rawPattern);
     const maxEntries = integerArg(args, 'maxEntries', MAX_ENTRIES, MAX_ENTRIES);
     const walked = walkFiles(root, start);
     const matches: string[] = [];
     let moreMatches = false;
     for (const file of walked.files) {
-      if (!pattern.test(path.basename(file.relative))) continue;
+      const candidate = rawPattern.includes('/') ? file.relative.split(path.sep).join('/') : path.basename(file.relative);
+      if (!pattern.test(candidate)) continue;
       if (matches.length < maxEntries) matches.push(file.relative);
       else moreMatches = true;
     }

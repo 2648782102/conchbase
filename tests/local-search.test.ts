@@ -103,6 +103,37 @@ test('find_files returns bounded metadata and refuses path escapes', async () =>
   }
 });
 
+/**
+ * A path-shaped pattern must match the relative path.
+ *
+ * Matching only the basename made `find_files("docs/START_HERE.md")` answer
+ * "No matching files" for a file that exists, which a live model then reported
+ * to the user as a missing file.
+ */
+test('find_files matches a pattern that names a directory', async () => {
+  const root = workspace();
+  try {
+    mkdirSync(path.join(root, 'docs'), { recursive: true });
+    writeFileSync(path.join(root, 'docs', 'START_HERE.md'), '# start\n');
+    writeFileSync(path.join(root, 'other.md'), '# other\n');
+    const tools = createLocalSearchTools({ root });
+
+    const exact = await tools.invoke('find_files', { pattern: 'docs/START_HERE.md' });
+    assert.equal(exact.evidence?.facts.status, 'ok');
+    assert.match(String(exact.summary), /docs\/START_HERE\.md/);
+    assert.doesNotMatch(String(exact.summary), /other\.md/);
+
+    const globbed = await tools.invoke('find_files', { pattern: 'docs/*.md' });
+    assert.match(String(globbed.summary), /docs\/START_HERE\.md/);
+
+    const bare = await tools.invoke('find_files', { pattern: '*.md' });
+    assert.match(String(bare.summary), /docs\/START_HERE\.md/);
+    assert.match(String(bare.summary), /other\.md/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('local search does not read a symlink file that points outside the workspace', async () => {
   const outside = mkdtempSync(path.join(tmpdir(), 'conchbase-local-search-file-outside-'));
   const root = workspace();
