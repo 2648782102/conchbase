@@ -29,3 +29,29 @@ test('preserves indentation inside a code block', () => {
   const reply = ['```', '\tindented();', '```'].join('\n');
   assert.equal(normalizeBossReply(reply), reply);
 });
+
+/**
+ * A capability the Runtime really has must survive the sanitizer.
+ *
+ * This used to rewrite "I can read files / search the web" into a fixed
+ * "not connected" line, so the Boss denied a capability it had just used.
+ */
+test('keeps a capability claim that the Runtime actually supports', () => {
+  const reply = '我可以读取本机文件，也可以联网查网页。';
+  const truth = { web: true, files: true };
+  assert.equal(normalizeBossReply(reply, truth), reply);
+});
+
+test('corrects only the capability that is really absent', () => {
+  const truth = { web: true, files: false };
+  const out = normalizeBossReply('我可以读取本机文件，也可以联网查网页。', truth);
+  assert.match(out, /没有本机文件读取能力/);
+  assert.match(out, /可以.*网页|读取网页/);
+  assert.doesNotMatch(out, /没有联网/);
+});
+
+test('still denies both capabilities when neither is connected', () => {
+  const out = normalizeBossReply('我可以读取本机文件，也可以联网查网页。');
+  assert.match(out, /没有本机文件读取能力/);
+  assert.match(out, /没有联网读取能力/);
+});

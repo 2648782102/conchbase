@@ -56,7 +56,19 @@ export function projectSkills<T extends SkillGrantCandidate>(
   return Object.freeze(skills.filter((skill) => granted.has(skill.name)));
 }
 
-const WORKER_BUILTIN_TOOLS = Object.freeze(['text_search', 'workspace_list', 'workspace_read'] as const);
+/*
+ * Read-only tools every hired worker gets. The newer local-search pair belongs
+ * here: they are the same read-only, workspace-bounded operation as
+ * `text_search`, and leaving them out made the Boss truthfully describe a
+ * narrower Runtime than the task layer was running.
+ */
+const WORKER_BUILTIN_TOOLS = Object.freeze([
+  'text_search',
+  'workspace_list',
+  'workspace_read',
+  'search_workspace',
+  'find_files',
+] as const);
 const WORKER_WRITE_TOOLS = Object.freeze(['workspace_write'] as const);
 const WORKER_EXTERNAL_READ_TOOLS = Object.freeze(['web_extract', 'http_fetch'] as const);
 

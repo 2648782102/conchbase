@@ -165,7 +165,7 @@ export function parseBossConversationResult(
   if (typeof reply !== 'string' || reply.trim().length === 0 || reply.length > 12_000) {
     throw new OrganizationIntentParseError('Boss conversation reply is not bounded.');
   }
-  const boundedReply = normalizeBossReply(reply);
+  const boundedReply = normalizeBossReply(reply, capabilityTruth(input.organizationFacts));
   if (containsSecretLike(boundedReply)) {
     throw new OrganizationIntentParseError('Boss conversation reply contains secret-like content.');
   }
@@ -286,14 +286,43 @@ function projectActionFields(value: unknown): unknown {
   return projected;
 }
 
-export function normalizeBossReply(value: string): string {
+/**
+ * What the Runtime can actually reach through hired workers, as published in
+ * the same facts the model was given.
+ *
+ * The reply sanitizer used to rewrite any "I can read files / search the web"
+ * sentence into a fixed "these capabilities are not connected" line. Once the
+ * Runtime really did register those tools, that guard turned a correct answer
+ * into a false denial — the Boss told the person it was incapable right after
+ * dispatching an employee that used the tool.
+ */
+interface ReplyCapabilityTruth {
+  readonly web: boolean;
+  readonly files: boolean;
+}
+
+function capabilityTruth(
+  facts: OrganizationIntentParserInput['organizationFacts'] | undefined,
+): ReplyCapabilityTruth {
+  const available = (id: string): boolean =>
+    facts?.capabilities.find((entry) => entry.id === id)?.available === true;
+  return Object.freeze({
+    web: available('external-web'),
+    files: available('local-files'),
+  });
+}
+
+export function normalizeBossReply(
+  value: string,
+  truth: ReplyCapabilityTruth = Object.freeze({ web: false, files: false }),
+): string {
   // Keep line feeds (see the note on the return value); normalise CRLF first so
   // a reply from a Windows-style client does not keep stray carriage returns.
   const text = value
     .replace(/\r\n?/g, '\n')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
     .trim();
-  const hasUnsupportedClaim = /查(?:网页|网络|联网)|本机文件|读取.{0,8}文件|执行.{0,8}命令|腾讯混元|腾讯\s*Hy|\bHy\b/i.test(text);
+  const hasUnsupportedClaim = /查(?:网页|网络|联网)|本机文件|(?:读取|读|访问).{0,12}文件|执行.{0,8}命令|腾讯混元|腾讯\s*Hy|\bHy\b/i.test(text);
   const hasFalseIdentity = /腾讯混元|腾讯\s*Hy|\bHy\b/i.test(text);
   let normalized = text;
   if (hasFalseIdentity) {
@@ -302,11 +331,44 @@ export function normalizeBossReply(value: string): string {
       .replace(/(?:底层)?模型是[^。！？\n]*(?:腾讯混元|腾讯\s*Hy|\bHy\b)[^。！？\n]*[。！？]?/gi, '');
   }
   if (hasUnsupportedClaim) {
+    /*
+     * Correct a capability by sentence, not by one greedy span.
+     *
+     * "我可以读取文件，也可以联网查网页" names two capabilities. Replacing the
+     * first match swallowed up to the next full stop, so a true claim was
+     * erased together with the false one. Each sentence keeps whichever
+     * capabilities the Runtime really has and only the absent one is denied.
+     */
+    const sentenceCapabilities = (sentence: string): { web: boolean; files: boolean } => ({
+      web: /查(?:网页|网络|联网)|联网|上网/i.test(sentence),
+      files: /本机文件|(?:读取|读|访问).{0,12}文件/i.test(sentence),
+    });
+    const describe = (caps: { web: boolean; files: boolean }, fallback: string): string => {
+      const parts: string[] = [];
+      if (caps.files) {
+        parts.push(truth.files
+          ? '我可以让员工读取本机工作区文件，再把结果汇报给你'
+          : '我当前没有本机文件读取能力；这一能力尚未接入 Runtime');
+      }
+      if (caps.web) {
+        parts.push(truth.web
+          ? '我可以让员工读取网页，再把他们查到的事实汇报给你'
+          : '我当前没有联网读取能力；这一能力尚未接入 Runtime');
+      }
+      return parts.join('；') || fallback;
+    };
     normalized = normalized
-      .replace(/我可以[^。！？\n]{0,40}(?:查网页|联网|读取.{0,8}文件|本机文件)[^。！？\n]*[。！？]?/gi,
-        '我当前没有网页搜索、本机文件或设备查询能力；这些能力尚未接入 Runtime。')
-      .replace(/我能[^。！？\n]{0,40}(?:查网页|联网|读取.{0,8}文件|本机文件)[^。！？\n]*[。！？]?/gi,
-        '我当前没有网页搜索、本机文件或设备查询能力；这些能力尚未接入 Runtime。');
+      .split(/(?<=[。！？])/)
+      .map((sentence) => {
+        if (!/^(?:\s*)我(?:可以|能)/.test(sentence)) return sentence;
+        const caps = sentenceCapabilities(sentence);
+        if (!caps.web && !caps.files) return sentence;
+        // A claim the Runtime supports verbatim needs no rewrite.
+        if ((!caps.web || truth.web) && (!caps.files || truth.files)) return sentence;
+        const punctuation = /[。！？]$/.test(sentence) ? sentence.slice(-1) : '。';
+        return `${describe(caps, sentence.trim())}${punctuation}`;
+      })
+      .join('');
   }
   /*
    * Line structure is content, not whitespace noise.
