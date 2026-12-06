@@ -202,6 +202,19 @@ export interface ActivateDelegationAction extends OrganizationActionBase<'activa
   readonly delegationId: string;
 }
 
+/**
+ * Extends a worker's authority for more events.
+ *
+ * The delegation TTL is counted in durable events, so a project that keeps
+ * being used eventually expires the authority of every worker in it. Without
+ * renewal the only ways forward were offboard-and-rehire or a new project —
+ * true for nobody who simply wants the same employee to run again.
+ */
+export interface RenewDelegationAction extends OrganizationActionBase<'renew_delegation'> {
+  readonly delegationId: string;
+  readonly ttlEvents: number;
+}
+
 export interface RecordWorkerExecutionAction extends OrganizationActionBase<'record_worker_execution'> {
   readonly workerId: string;
   readonly taskId: string;
@@ -222,6 +235,7 @@ export type OrganizationAction =
   | ReportWorkerAction
   | RequestAttentionAction
   | AttentionDecisionAction
+  | RenewDelegationAction
   | ProjectLifecycleAction
   | ActivateProjectAction
   | OffboardWorkerAction
@@ -296,6 +310,15 @@ export function parseOrganizationAction(input: unknown): OrganizationAction {
       assertExactKeys(input, ['type', 'expectedSequence', 'projectId', 'delegationId'], actionType);
       const common = parseCommonAction(input, actionType);
       return Object.freeze({ ...common, delegationId: opaqueReference(input.delegationId, 'delegationId') });
+    }
+    case 'renew_delegation': {
+      assertExactKeys(input, ['type', 'expectedSequence', 'projectId', 'delegationId', 'ttlEvents'], actionType);
+      const common = parseCommonAction(input, actionType);
+      return Object.freeze({
+        ...common,
+        delegationId: opaqueReference(input.delegationId, 'delegationId'),
+        ttlEvents: boundedInteger(input.ttlEvents, 'ttlEvents', 1, MAX_TTL_EVENTS),
+      });
     }
     case 'record_worker_execution': {
       assertExactKeys(
@@ -639,6 +662,28 @@ export function applyOrganizationAction(
         events: appendEvent(snapshot, 'organization.delegation_revalidated', parsed.projectId, {
           delegationId: delegation.id,
           authorizationDigest: delegation.authorizationDigest,
+        }),
+      });
+    }
+    case 'renew_delegation': {
+      const delegation = findDelegation(snapshot, parsed.delegationId);
+      if (delegation.projectId !== parsed.projectId) {
+        throw new OrganizationConflictError('Delegation does not belong to the project.');
+      }
+      if (delegation.state !== 'active') {
+        throw new OrganizationConflictError('Only an active delegation can be renewed.');
+      }
+      const expiresAtSequence = lastSequence(snapshot) + parsed.ttlEvents;
+      return Object.freeze({
+        ...snapshot,
+        delegations: replace(
+          snapshot.delegations,
+          delegation.id,
+          Object.freeze({ ...delegation, expiresAtSequence }),
+        ),
+        events: appendEvent(snapshot, 'organization.delegation_renewed', parsed.projectId, {
+          delegationId: delegation.id,
+          expiresAtSequence,
         }),
       });
     }

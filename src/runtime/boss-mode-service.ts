@@ -2046,6 +2046,8 @@ export class BossModeService {
 
   private ensureWorkItem(action: Extract<OrganizationAction, { type: 'start_worker' }>): BossModeExecution {
     const record = this.workerExecutions.get(action.workerId);
+    // Renew before any contract check reads the delegation.
+    this.renewExpiredDelegation(action.workerId);
     if (!record) return Object.freeze({ action, status: 'skipped' as const, detail: 'No validated Agent revision.' });
     const platform = this.taskService?.store.platform;
     if (!platform) return Object.freeze({ action, status: 'failed' as const, detail: 'Platform store is unavailable.' });
@@ -2109,6 +2111,29 @@ export class BossModeService {
     } catch (cause) {
       return Object.freeze({ action, status: 'failed' as const, detail: boundedError(cause) });
     }
+  }
+
+  /**
+   * Extends a delegation that ran out of events.
+   *
+   * The TTL is counted in durable events, so a project that stays useful long
+   * enough eventually expires every worker's authority. Renewal keeps the same
+   * employee, revision, and scope — it extends time, never permission.
+   */
+  private renewExpiredDelegation(workerId: string): void {
+    const snapshot = this.store.get();
+    const worker = snapshot.workers.find((item) => item.id === workerId);
+    if (!worker) return;
+    const delegation = snapshot.delegations.find((item) => item.id === worker.delegationId);
+    if (!delegation || delegation.state !== 'active') return;
+    if (delegation.expiresAtSequence > snapshot.events.length) return;
+    applyAction(this.store, {
+      type: 'renew_delegation',
+      expectedSequence: snapshot.events.length,
+      projectId: delegation.projectId,
+      delegationId: delegation.id,
+      ttlEvents: 100,
+    });
   }
 
   /**

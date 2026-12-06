@@ -1620,3 +1620,84 @@ test('an explicit execution request dispatches even when the model emits no acti
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+/**
+ * A delegation expires by durable-event count, not by wall clock, so a project
+ * that keeps being used eventually loses every worker's authority. Renewal must
+ * let the same employee run again instead of forcing a rehire.
+ */
+test('an expired delegation is renewed on a re-run', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-ttl-'));
+  const taskService = createTaskService(path.join(directory, 'runtime.sqlite'), {
+    magpieBaseUrl: 'http://127.0.0.1:3425',
+    defaultModel: 'fixture-model',
+    fetch: (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/v1/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'fixture-model' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+        status: 200, headers: { 'content-type': 'text/event-stream' },
+      });
+    }) as typeof globalThis.fetch,
+  });
+  try {
+    const store = new InMemoryOrganizationStore();
+    let phase = 0;
+    const parser: OrganizationIntentParser = {
+      async parse(input) {
+        if (phase++ === 0) {
+          return Object.freeze({
+            version: 1 as const,
+            intentId: input.intentId,
+            actions: Object.freeze([
+              parseOrganizationAction({ type: 'open_project', expectedSequence: 0, projectId: 'project_ttl', originTriggerId: input.intentId }),
+              parseOrganizationAction({ type: 'activate_project', expectedSequence: 1, projectId: 'project_ttl' }),
+              parseOrganizationAction({
+                type: 'create_agent', expectedSequence: 2, projectId: 'project_ttl', workerId: 'wrk_ttl',
+                delegationId: 'del_ttl', agentRevisionId: 'agr_placeholder', displayName: 'Ttl',
+                instructionsDigest: 'sha256:x', scope: ['project:ttl'], capabilities: ['cap_read_context'],
+                model: { providerId: 'magpie', modelId: 'fixture-model' },
+                maxDelegationDepth: 0, ttlEvents: 100,
+              }),
+            ]),
+            relay: 'hired',
+          });
+        }
+        return Object.freeze({
+          version: 1 as const,
+          intentId: input.intentId,
+          actions: Object.freeze([
+            parseOrganizationAction({ type: 'start_worker', expectedSequence: 0, projectId: 'project_ttl', workerId: 'wrk_ttl' }),
+          ]),
+          relay: 'again',
+        });
+      },
+    };
+    const service = new BossModeService(store, taskService, { parser });
+    await service.submit({ text: '开项目并派活', idempotencyKey: 'ttl-1' });
+    // Push past the delegation's event-based TTL, as normal activity would.
+    for (let index = 0; index < 120; index += 1) {
+      store.apply({
+        type: 'record_intent',
+        expectedSequence: store.get().events.length,
+        projectId: 'project_ttl',
+        intentId: `int_pad_${index}`,
+        bodyDigest: 'sha256:pad',
+        actionCount: 0,
+      });
+    }
+    assert.ok(store.get().delegations[0]!.expiresAtSequence < store.get().events.length);
+    const after = await service.submit({ text: '让同一员工再跑一次', idempotencyKey: 'ttl-2' });
+    const start = after.executions.find((execution) => execution.action.type === 'start_worker');
+    assert.equal(start?.status, 'dispatched', `rerun after expiry: ${start?.detail ?? 'missing'}`);
+    assert.ok(
+      store.get().delegations[0]!.expiresAtSequence > store.get().events.length - 1,
+      'the delegation must be valid again',
+    );
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
