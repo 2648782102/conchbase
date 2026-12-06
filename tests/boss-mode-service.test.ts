@@ -1879,3 +1879,79 @@ test('an archived project can resume after its delegation expired', async () => 
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+/**
+ * Restating a plan must not re-create an existing worker.
+ *
+ * A live turn reused "FileWriter" and re-sent the whole plan, including
+ * `create_agent` for it. That failed with "Organization worker already exists"
+ * and dropped the re-run the person actually asked for.
+ */
+test('create_agent for a live worker in the same project is idempotent', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-idem-agent-'));
+  const taskService = createTaskService(path.join(directory, 'runtime.sqlite'), {
+    magpieBaseUrl: 'http://127.0.0.1:3425',
+    defaultModel: 'fixture-model',
+    fetch: (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/v1/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'fixture-model' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+        status: 200, headers: { 'content-type': 'text/event-stream' },
+      });
+    }) as typeof globalThis.fetch,
+  });
+  try {
+    const store = new InMemoryOrganizationStore();
+    let phase = 0;
+    const create = () => parseOrganizationAction({
+      type: 'create_agent', expectedSequence: 0, projectId: 'project_i', workerId: 'wrk_i',
+      delegationId: 'del_i', agentRevisionId: 'agr_placeholder', displayName: 'FileWriter',
+      instructionsDigest: 'sha256:x', scope: ['project:i'], capabilities: ['cap_read_context'],
+      model: { providerId: 'magpie', modelId: 'fixture-model' },
+      maxDelegationDepth: 0, ttlEvents: 100,
+    });
+    const parser: OrganizationIntentParser = {
+      async parse(input) {
+        if (phase++ === 0) {
+          return Object.freeze({
+            version: 1 as const,
+            intentId: input.intentId,
+            actions: Object.freeze([
+              parseOrganizationAction({ type: 'open_project', expectedSequence: 0, projectId: 'project_i', originTriggerId: input.intentId }),
+              parseOrganizationAction({ type: 'activate_project', expectedSequence: 1, projectId: 'project_i' }),
+              create(),
+            ]),
+            relay: 'hired',
+          });
+        }
+        // The restated-plan shape: create_agent for the worker already there,
+        // then a start for it.
+        return Object.freeze({
+          version: 1 as const,
+          intentId: input.intentId,
+          actions: Object.freeze([
+            create(),
+            parseOrganizationAction({ type: 'start_worker', expectedSequence: 1, projectId: 'project_i', workerId: 'wrk_i' }),
+          ]),
+          relay: 'updated and rerun',
+        });
+      },
+    };
+    const service = new BossModeService(store, taskService, { parser });
+    await service.submit({ text: 'hire', idempotencyKey: 'idem-1' });
+    const before = store.get().workers.length;
+    const again = await service.submit({ text: '继续，把它改成 20', idempotencyKey: 'idem-2' });
+    assert.equal(
+      again.executions.some((execution) => execution.status === 'failed'),
+      false,
+      `turn failed: ${JSON.stringify(again.executions.map((e) => [e.action.type, e.status, e.detail]))}`,
+    );
+    assert.equal(store.get().workers.length, before, 'no duplicate worker');
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

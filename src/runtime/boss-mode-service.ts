@@ -1312,6 +1312,28 @@ export class BossModeService {
   ): Promise<BossModeExecution> {
     const taskService = this.taskService;
     if (!taskService) return Object.freeze({ action, status: 'failed' as const, detail: 'Task service is unavailable.' });
+    /*
+     * A model that reuses an employee usually restates the whole plan,
+     * including `create_agent` for the worker it is reusing. Treating that as
+     * a new hire failed the turn with "Organization worker already exists" and
+     * dropped the real re-run. An existing live worker in the same project is
+     * the same employee, so skip creation and keep the binding.
+     */
+    const existing = this.store.get().workers.find((worker) =>
+      worker.id === action.workerId
+      && worker.projectId === action.projectId
+      && worker.state !== 'offboarded'
+      && worker.state !== 'ended');
+    if (existing) {
+      return Object.freeze({
+        action: Object.freeze({ ...action, agentRevisionId: existing.agentRevisionId }),
+        // A reused worker was not created or started by this action, so it must
+        // not mark the turn as having dispatched it — a following explicit
+        // `start_worker` is the real dispatch.
+        status: 'skipped' as const,
+        detail: `Worker is already ${existing.state}; reuse it instead of re-creating.`,
+      });
+    }
     try {
       const displayName = chineseAgentDisplayName(action.displayName);
       const instructions = action.instructions?.trim() || [

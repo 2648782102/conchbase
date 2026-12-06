@@ -230,11 +230,17 @@ const scenarios = [
       const first = readWorkspace(workspace, 'data/count.txt');
       if (first === null) return { passed: false, reason: 'setup artefact missing' };
       const again = await send(base, conversationId, '继续，把它改成 20。');
-      if (again.state !== 'replied') return { passed: false, reason: `follow-up ended ${again.state}` };
-      await settleWorkers(base);
+      if (again.state !== 'replied') {
+        return { passed: false, reason: `follow-up ended ${again.state}: ${again.error ?? ''} | said: ${again.body.slice(0, 160)}` };
+      }
+      const settled = await settleWorkers(base);
       const second = readWorkspace(workspace, 'data/count.txt');
       if (second === null || !second.includes('20')) {
-        return { passed: false, reason: `follow-up did not take effect: ${JSON.stringify(second)}` };
+        return {
+          passed: false,
+          reason: `follow-up did not take effect: ${JSON.stringify(second)} | said: ${again.body.slice(0, 200)}`
+            + ` | reports=${(settled?.reports ?? []).length}`,
+        };
       }
       return { passed: true, detail: { before: first.trim(), after: second.trim() } };
     },
