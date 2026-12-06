@@ -396,7 +396,7 @@ export class SqliteTaskStore implements TaskStore {
     this.work = new SqliteWorkStore(this.database);
     this.platform = new SqlitePlatformStore(this.database, this.work);
     this.organization = new SqliteOrganizationStore(this.database, () => this.isOrganizationBootstrapTransaction);
-    this.agentChat = new SqliteAgentChatStore(this.database);
+    this.agentChat = new SqliteAgentChatStore(this.database, () => this.isOrganizationBootstrapTransaction);
     this.memory = new SqliteAgentMemoryStore(this.database);
     this.schedules = new SqliteScheduleStore(this.database);
     this.localTime = new SqliteLocalTimeStore(this.database);

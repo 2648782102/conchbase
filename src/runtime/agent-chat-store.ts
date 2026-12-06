@@ -161,7 +161,15 @@ function messageFromRow(row: MessageRow): AgentChatMessage {
 }
 
 export class SqliteAgentChatStore implements AgentChatStore {
-  constructor(readonly database: DatabaseSync) {}
+  /**
+   * @param inTransaction - whether the caller already holds the database's
+   * single write transaction. SQLite has no nested BEGIN, and the organization
+   * store and a chat save can both run inside one turn.
+   */
+  constructor(
+    readonly database: DatabaseSync,
+    private readonly inTransaction: () => boolean = () => false,
+  ) {}
 
   initialize(): void {
     /*
@@ -185,7 +193,8 @@ export class SqliteAgentChatStore implements AgentChatStore {
   }
 
   save(record: AgentChatConversationRecord): void {
-    this.database.exec('BEGIN IMMEDIATE');
+    const ownsTransaction = !this.inTransaction();
+    if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
     try {
       this.database.prepare(`
         INSERT INTO agent_chat_conversations (
@@ -257,9 +266,9 @@ export class SqliteAgentChatStore implements AgentChatStore {
             message_id = excluded.message_id
         `).run(record.id, key, messageId);
       }
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
   }
