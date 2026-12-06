@@ -12,7 +12,15 @@ import { createHash } from 'node:crypto';
 
 export const MAX_DELEGATION_DEPTH = 3;
 export const MAX_TTL_EVENTS = 1000;
-export const MAX_ACTIVE_WORKERS_PER_PROJECT = 4;
+/**
+ * How many active workers a project may hold at once.
+ *
+ * This is a sanity bound on an unbounded model, not a product limit: a Boss
+ * that legitimately hires specialists should not be stopped at an arbitrary
+ * four, and the real cost control is the work scheduler. The number is
+ * deliberately generous; runaway hiring is still refused.
+ */
+export const MAX_ACTIVE_WORKERS_PER_PROJECT = 32;
 export const MAX_ARRAY_LENGTH = 32;
 export const MAX_STRING_LENGTH = 240;
 export const MAX_DIGEST_LENGTH = 128;

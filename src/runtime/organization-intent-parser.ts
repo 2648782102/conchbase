@@ -562,7 +562,7 @@ const BOSS_CONVERSATION_INSTRUCTIONS = [
   '员工管理：同类任务优先复用或重跑现有员工；连续两次 failed 先考虑下线该员工而不是再招一个同名近似的新员工。',
   '用户要求继续做、重跑或让某个现有员工产出结果时，actions 必须包含 start_worker（必要时先 resume_project/resume_worker）；只有发言没有 start_worker 不算执行。',
   '用户明确要求完成具体工作时，reply 只说已安排的目标与角色、以及下一步，不要说“等汇报”“等结果”：员工在后台执行，Runtime 会把真实结果作为通知写回会话。不要因为已有同类项目或历史汇报而拒绝执行；只要用户说“开始/继续/再查/重跑”，就发出 start_worker（必要时先 resume_project/resume_worker）。',
-  '每个项目最多保留 4 个未下线员工；超出时 Runtime 会拒绝创建，必须先复用现有员工或 offboard_worker 下线旧员工。',
+  '每个项目最多保留 32 个未下线员工，这是防止失控招聘的保险，不是产品上限；用不上的员工可以随时 offboard_worker 辞退，辞退会立即停止它正在执行的任务并归档其 Agent。',
   'actions 中的每项必须是受支持的组织动作对象；type 使用 snake_case，且必须包含 expectedSequence 与 projectId。',
   '动作类型只允许 open_project, activate_project, create_agent, authorize_worker, start_worker, report_worker, request_attention, answer_attention, withdraw_attention, quiet_project, archive_project, resume_project, offboard_worker, record_intent, activate_delegation, record_worker_execution, resume_worker。',
   '当用户提出一个新目标、且现有项目都不匹配时，你可以用 open_project 新建项目：自行生成一个稳定的 projectId（例如 project_<小写短标识>），originTriggerId 使用本次 intentId；随后用 activate_project 启用它。不要声称你不能新建项目。',

@@ -1701,3 +1701,82 @@ test('an expired delegation is renewed on a re-run', async () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+/**
+ * Dismissal must actually stop the employee.
+ *
+ * Offboarding marked the worker gone and archived its Agent, but the task it
+ * was running kept burning quota and later wrote a report for a worker the
+ * board already showed as removed.
+ */
+test('offboarding a worker cancels the task it is running', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-dismiss-'));
+  let resolveHeld: () => void = () => {};
+  const held = new Promise<void>((resolve) => { resolveHeld = resolve; });
+  const taskService = createTaskService(path.join(directory, 'runtime.sqlite'), {
+    magpieBaseUrl: 'http://127.0.0.1:3425',
+    defaultModel: 'fixture-model',
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/v1/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'fixture-model' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      const signal = init?.signal;
+      return new Promise<Response>((_resolve, reject) => {
+        if (signal?.aborted) { reject(new Error('aborted')); return; }
+        signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        void held;
+      });
+    }) as typeof globalThis.fetch,
+  });
+  try {
+    const store = new InMemoryOrganizationStore();
+    let phase = 0;
+    const parser: OrganizationIntentParser = {
+      async parse(input) {
+        if (phase++ === 0) {
+          return Object.freeze({
+            version: 1 as const,
+            intentId: input.intentId,
+            actions: Object.freeze([
+              parseOrganizationAction({ type: 'open_project', expectedSequence: 0, projectId: 'project_d', originTriggerId: input.intentId }),
+              parseOrganizationAction({ type: 'activate_project', expectedSequence: 1, projectId: 'project_d' }),
+              parseOrganizationAction({
+                type: 'create_agent', expectedSequence: 2, projectId: 'project_d', workerId: 'wrk_d',
+                delegationId: 'del_d', agentRevisionId: 'agr_placeholder', displayName: 'Dismissable',
+                instructionsDigest: 'sha256:x', scope: ['project:d'], capabilities: ['cap_read_context'],
+                model: { providerId: 'magpie', modelId: 'fixture-model' },
+                maxDelegationDepth: 0, ttlEvents: 100,
+              }),
+            ]),
+            relay: 'hired',
+          });
+        }
+        return Object.freeze({
+          version: 1 as const,
+          intentId: input.intentId,
+          actions: Object.freeze([
+            parseOrganizationAction({ type: 'offboard_worker', expectedSequence: 0, projectId: 'project_d', workerId: 'wrk_d' }),
+          ]),
+          relay: 'dismissed',
+        });
+      },
+    };
+    const service = new BossModeService(store, taskService, { parser, waitForTasks: false });
+    await service.submit({ text: 'hire', idempotencyKey: 'dismiss-1' });
+    const workerTask = taskService.store.listTasks()[0]!;
+    assert.equal(workerTask.state, 'running');
+    await service.submit({ text: '解雇他', idempotencyKey: 'dismiss-2' });
+    const after = taskService.store.getTask(workerTask.id);
+    assert.ok(
+      ['cancelling', 'cancelled'].includes(after?.state ?? ''),
+      `the running task must stop, got ${after?.state}`,
+    );
+    assert.equal(store.get().workers[0]?.state, 'offboarded');
+    resolveHeld();
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

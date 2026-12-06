@@ -271,7 +271,7 @@ test('serialized organization state and events contain only bounded references',
   }
 });
 
-test('a project refuses a fifth non-offboarded worker', async () => {
+test('a project refuses runaway hiring past its sanity bound', async () => {
   const { createOrganization, applyOrganizationAction, parseOrganizationAction } = await import('../src/runtime/organization-contract.js');
   let snapshot = createOrganization('conv_limit');
   snapshot = applyOrganizationAction(snapshot, parseOrganizationAction({
@@ -281,7 +281,7 @@ test('a project refuses a fifth non-offboarded worker', async () => {
   snapshot = applyOrganizationAction(snapshot, parseOrganizationAction({
     type: 'activate_project', expectedSequence: 1, projectId: 'project_limit',
   }));
-  for (let index = 0; index < 4; index += 1) {
+  for (let index = 0; index < 32; index += 1) {
     snapshot = applyOrganizationAction(snapshot, parseOrganizationAction({
       type: 'create_agent',
       expectedSequence: snapshot.events.length,

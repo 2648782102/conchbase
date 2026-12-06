@@ -909,6 +909,15 @@ export class BossModeService {
       return;
     }
     if (action.type === 'offboard_worker') {
+      /*
+       * Offboarding must actually stop the employee.
+       *
+       * The ledger marked the worker offboarded and archived its Agent, but the
+       * task it was running kept going: it burned model quota, then wrote a
+       * report for a worker the board already showed as gone. A dismissal that
+       * the dismissed party ignores is not a dismissal.
+       */
+      this.stopWorkerTask(action.workerId);
       applyAction(this.store, action);
       context.executions.push(Object.freeze({ action, status: 'dispatched' as const }));
       this.archiveWorkerAgent(action.workerId);
@@ -1446,6 +1455,27 @@ export class BossModeService {
       agentId,
     });
     return record;
+  }
+
+  /**
+   * Cancels whatever the worker is currently running.
+   *
+   * A task in `waiting_approval` has released its slot but is still owned by
+   * this employee; leave it alone rather than fabricate a decision. Everything
+   * else in a live state is stopped, and a task that is queued is dropped from
+   * the admission queue by the task layer itself.
+   */
+  private stopWorkerTask(workerId: string): void {
+    const taskService = this.taskService;
+    const record = this.workerExecutions.get(workerId);
+    if (!taskService || !record) return;
+    const task = taskService.store.getTask(record.taskId);
+    if (!task || !['queued', 'running'].includes(task.state)) return;
+    try {
+      taskService.cancelTask(record.taskId);
+    } catch {
+      // Already settling; the offboard itself must still succeed.
+    }
   }
 
   // Offboarding a worker revokes its delegation; the Agent revision it used has no
