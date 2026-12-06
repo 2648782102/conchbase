@@ -347,6 +347,45 @@ const scenarios = [
       return { passed: true, detail: { lines: parsed.lines } };
     },
   },
+  {
+    id: 'boss-mid-flight-change',
+    async run({ base, workspace }) {
+      // A long chain whose requirement changes after the first round already
+      // produced an artefact. The final state must reflect the new ask, and the
+      // superseded artefact must not silently survive.
+      const conversationId = await openBoss(base);
+      const first = await send(base, conversationId,
+        '读取 data/seed.txt，把里面的内容原样写进 data/out.txt。必须现在执行。');
+      if (first.state !== 'replied') {
+        return { passed: false, reason: `first turn failed: ${first.state} ${first.error ?? ''}` };
+      }
+      const initial = await waitForFile(workspace, 'data/out.txt', (body) => body.trim().length > 0);
+      if (initial === null) {
+        return { passed: false, reason: `first artefact missing; said: ${first.body.slice(0, 140)}` };
+      }
+      const second = await send(base, conversationId,
+        '改主意了：不要 out.txt 了，把同样内容写成 data/final.txt，并删掉 data/out.txt。');
+      if (second.state !== 'replied') {
+        return { passed: false, reason: `second turn failed: ${second.state} ${second.error ?? ''}` };
+      }
+      const deadline = Date.now() + 240_000;
+      let finalText = null;
+      while (Date.now() < deadline) {
+        finalText = readWorkspace(workspace, 'data/final.txt');
+        const stale = readWorkspace(workspace, 'data/out.txt');
+        if (finalText !== null && finalText.includes('seed=1') && stale === null) break;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+      const stale = readWorkspace(workspace, 'data/out.txt');
+      if (finalText === null || !finalText.includes('seed=1')) {
+        return { passed: false, reason: `final.txt wrong: ${JSON.stringify(finalText)} said: ${second.body.slice(0, 160)}` };
+      }
+      if (stale !== null) {
+        return { passed: false, reason: 'the superseded out.txt still exists after the change' };
+      }
+      return { passed: true, detail: { final: finalText.trim().slice(0, 40) } };
+    },
+  },
 ];
 
 async function main() {

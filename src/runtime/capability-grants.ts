@@ -69,7 +69,20 @@ const WORKER_BUILTIN_TOOLS = Object.freeze([
   'search_workspace',
   'find_files',
 ] as const);
-const WORKER_WRITE_TOOLS = Object.freeze(['workspace_write'] as const);
+/*
+ * Write-side tools a hired worker may receive when the operator allows writes.
+ *
+ * `workspace_write` alone could create and replace files but never remove one,
+ * so "change your mind and delete the old artefact" was impossible for every
+ * employee — the Boss promised it and nothing could happen. These are the same
+ * workspace-bounded, policy-gated operations the Agent loop already exposes.
+ */
+const WORKER_WRITE_TOOLS = Object.freeze([
+  'workspace_write',
+  'workspace_delete',
+  'workspace_move',
+  'workspace_copy',
+] as const);
 const WORKER_EXTERNAL_READ_TOOLS = Object.freeze(['web_extract', 'http_fetch'] as const);
 
 /**

@@ -323,6 +323,14 @@ test('workers receive the write tool only when the runtime allows writes', async
     };
     const writable = defaultWorkerGrants(combined as never, [], { allowWrites: true });
     assert.ok(writable.some((grant) => grant.name === 'workspace_write'));
+    /*
+     * A worker that can write but not delete cannot carry out "change your
+     * mind and remove the old artefact": it would write the replacement and
+     * leave the superseded file behind while reporting success.
+     */
+    for (const name of ['workspace_delete', 'workspace_move', 'workspace_copy']) {
+      assert.ok(writable.some((grant) => grant.name === name), `${name} must be granted with writes`);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
