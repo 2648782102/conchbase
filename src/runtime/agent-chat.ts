@@ -1986,6 +1986,17 @@ export class AgentChatService {
         const waiting = settled.needsAttention === true;
         const failed = settled.executions.some((execution) => execution.status === 'failed')
           && settled.hasWorkerOutcome !== true;
+        /*
+         * Name the failing step here too. The accepted-path fix covered only
+         * one branch; this one still replaced every real cause with a constant,
+         * so a benchmark run could not tell capacity from a contract refusal.
+         */
+        const failureDetail = failed
+          ? settled.executions
+            .filter((execution) => execution.status === 'failed')
+            .map((execution) => execution.detail?.trim())
+            .find((detail) => detail && detail.length > 0)
+          : undefined;
         const current = this.getMessage(record, assistantMessage.id);
         if (!current || current.phase === 'terminal') return;
         this.replaceMessage(record, assistantMessage.id, {
@@ -1993,7 +2004,9 @@ export class AgentChatService {
           body: settled.reply ?? this.getMessage(record, assistantMessage.id)!.body,
           state: failed ? 'failed' : waiting ? 'waiting_attention' : 'done',
           phase: waiting ? 'human' : 'terminal',
-          error: failed ? 'Boss Agent execution failed.' : null,
+          error: failed
+            ? `Boss Agent execution failed${failureDetail ? `: ${failureDetail.slice(0, 240)}` : '.'}`
+            : null,
           updatedAt: this.now(),
         });
         this.persist(record);
