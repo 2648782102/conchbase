@@ -1618,17 +1618,35 @@ export class BossModeService {
     const taskService = this.taskService;
     const record = this.workerExecutions.get(workerId);
     if (!taskService || !record) return false;
-    const revision = taskService.store.getAgentRevision(record.agentId, record.agentRevisionId);
-    if (!revision) return false;
     const worker = this.store.get().workers.find((item) => item.id === workerId);
-    try {
-      const agent = await taskService.createAgent({
+    const revision = taskService.store.getAgentRevision(record.agentId, record.agentRevisionId);
+    /*
+     * A record can name an Agent that no longer exists — an older Runtime wrote
+     * executions before archiving every revision, and the row is gone. Refusing
+     * then left a resumed project with a worker that could never run. Rebuild
+     * from what the worker itself still declares; its scope and capabilities
+     * are the authority for what it may do.
+     */
+    const spec = revision
+      ? {
         name: worker?.displayName ?? revision.name,
         instructions: revision.instructions,
         providerId: revision.providerId,
         modelId: revision.modelId,
         grantedCapabilities: revision.grantedCapabilities,
-      });
+      }
+      : worker
+        ? {
+          name: worker.displayName,
+          instructions: this.instructionsForRevision(worker.agentRevisionId) ?? `你是${worker.displayName}。`,
+          providerId: worker.model.providerId,
+          modelId: worker.model.modelId,
+          grantedCapabilities: this.workerCapabilityGrants(),
+        }
+        : null;
+    if (!spec) return false;
+    try {
+      const agent = await taskService.createAgent(spec);
       this.workerExecutions.set(workerId, Object.freeze({
         ...record,
         agentId: agent.id,
