@@ -584,3 +584,69 @@ test('an orphaned WorkItem under an archived project is ignored', async () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+/**
+ * Stale `paused` items from a reporting worker are not project capacity.
+ *
+ * Re-runs create a fresh binding each time. Older bindings stay `paused` and
+ * `ownerOfWorkItem` only knows the newest, so those items were attributed to
+ * nobody and kept the project at its per-project limit — a live project with
+ * three reporting workers refused every later start with `project-limit`.
+ */
+test('stale paused items do not block a new start in the same project', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'conchbase-stale-paused-'));
+  const taskService = makeTaskService(directory, false);
+  let run = 0;
+  const parser: OrganizationIntentParser = {
+    async parse(input) {
+      if (run++ === 0) {
+        return Object.freeze({
+          version: 1 as const,
+          intentId: input.intentId,
+          actions: Object.freeze([
+            parseOrganizationAction({ type: 'open_project', expectedSequence: 0, projectId: 'project_p', originTriggerId: input.intentId }),
+            parseOrganizationAction({ type: 'activate_project', expectedSequence: 1, projectId: 'project_p' }),
+            parseOrganizationAction({
+              type: 'create_agent', expectedSequence: 2, projectId: 'project_p', workerId: 'wrk_one',
+              delegationId: 'del_one', agentRevisionId: 'agr_placeholder', displayName: 'One',
+              instructionsDigest: 'sha256:x', scope: ['project:p'], capabilities: ['cap_read_context'],
+              model: { providerId: 'magpie', modelId: 'fixture-model' },
+              maxDelegationDepth: 0, ttlEvents: 100,
+            }),
+          ]),
+          relay: 'hired',
+        });
+      }
+      return Object.freeze({
+        version: 1 as const,
+        intentId: input.intentId,
+        actions: Object.freeze([
+          parseOrganizationAction({ type: 'start_worker', expectedSequence: 0, projectId: 'project_p', workerId: 'wrk_one' }),
+        ]),
+        relay: 'again',
+      });
+    },
+  };
+  const service = new BossModeService(new InMemoryOrganizationStore(), taskService, {
+    parser,
+    waitForTasks: true,
+    schedulerLimits: { globalActive: 8, perProjectActive: 2 },
+  });
+  try {
+    await service.submit({ text: 'hire', idempotencyKey: 'stale-p-1' });
+    // Simulate old bindings left paused by earlier reruns.
+    for (const task of taskService.store.listTasks()) {
+      const item = taskService.store.platform.listWorkItems()
+        .find((candidate) => candidate.state === 'running' || candidate.state === 'open');
+      if (!item) continue;
+      if (item.state === 'running') taskService.store.platform.completeWork(item.id, 'running');
+    }
+    const result = await service.submit({ text: 'again', idempotencyKey: 'stale-p-2' });
+    const start = result.executions.find((execution) => execution.action.type === 'start_worker');
+    assert.equal(start?.status, 'dispatched', `rerun was blocked: ${start?.detail ?? 'missing'}`);
+    assert.equal(result.holds.length, 0);
+  } finally {
+    await taskService.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

@@ -689,7 +689,6 @@ export class BossModeService {
       }
     }
     this.currentDeferredStarts = deferredStarts;
-    process.stderr.write(`[trace] parsed=${parsed.actions.map((a) => a.type).join(',')} exec=${JSON.stringify(executions.map((e) => [e.action.type, e.status, e.detail]))}\n`);
 
     const publishAccepted = () => {
       if (acceptedPublished) return;
@@ -1655,7 +1654,6 @@ export class BossModeService {
     ];
     const scheduled = scheduleGlobalWork(work, this.schedulerLimits);
     const decision = scheduled.decisions.find((item) => item.workItemId === 'work_reentry_probe');
-    process.stderr.write(`[schedA] ${JSON.stringify(work.map((w) => [w.workItemId.slice(0,12), w.projectId, w.state]))} limits=${JSON.stringify(this.schedulerLimits)}\n`);
     if (decision?.type !== 'start') {
       return { admitted: false, reason: decision?.type === 'hold' ? decision.reason : 'global-limit' };
     }
@@ -1741,8 +1739,6 @@ export class BossModeService {
         };
       });
     const scheduled = scheduleGlobalWork(work, this.schedulerLimits);
-    process.stderr.write(`[sched2] ${JSON.stringify(work.map((w) => [w.workItemId.slice(0,12), w.projectId, w.state]))}\n`);
-    if (process.env.CONCHBASE_TRACE) process.stderr.write(`[sched] ${JSON.stringify(work.map((w) => [w.workItemId, w.projectId, w.state]))} decision=${JSON.stringify(scheduled.decisions.find((c) => c.workItemId === workItemId))}\n`);
     const decision = scheduled.decisions.find((candidate) => candidate.workItemId === workItemId);
     if (decision?.type === 'start') {
       // The work scheduler and the task layer are two gates over the same
@@ -1779,9 +1775,18 @@ export class BossModeService {
      * project answer "project-limit" — a live project with three reported
      * workers could not start a fourth run.
      */
+    /*
+     * WorkItems left `paused` by a newer binding are invisible to
+     * `ownerOfWorkItem`, which only knows the latest one. Read the worker out
+     * of the thread key `boss:<project>:<worker>:...` so a stale item from a
+     * reporting worker is still recognised, and it stops consuming the
+     * project's allowance.
+     */
     const reportingOwner = this.ownerOfWorkItem(snapshot, workItemId);
-    if (reportingOwner) {
-      const owner = snapshot.workers.find((item) => item.id === reportingOwner.workerId);
+    const ownerFromThread = this.ownerFromThreadKey(workItemId);
+    const ownerWorkerId = reportingOwner?.workerId ?? ownerFromThread?.workerId;
+    if (ownerWorkerId) {
+      const owner = snapshot.workers.find((item) => item.id === ownerWorkerId);
       if (owner?.state === 'reporting') return false;
     }
     /*
@@ -1838,6 +1843,20 @@ export class BossModeService {
     const worker = snapshot.workers.find((item) => item.id === workerId);
     if (worker && ['offboarded', 'ended'].includes(worker.state)) return false;
     return true;
+  }
+
+  /** The worker a `boss:` thread key names, if this WorkItem carries one. */
+  private ownerFromThreadKey(workItemId: string): { readonly workerId: string } | undefined {
+    const platform = this.taskService?.store.platform;
+    if (!platform) return undefined;
+    try {
+      const threadKey = platform.getWorkItemDetail(workItemId).thread.threadKey;
+      if (!threadKey.startsWith('boss:')) return undefined;
+      const workerId = threadKey.slice('boss:'.length).split(':')[1];
+      return workerId ? { workerId } : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
