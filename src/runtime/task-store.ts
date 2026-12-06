@@ -634,7 +634,15 @@ export class SqliteTaskStore implements TaskStore {
     const profile = parseAgentProfile(input);
     const id = newAgentId();
     const revision = newAgentRevision(profile, this.clock());
-    this.database.exec('BEGIN IMMEDIATE');
+    /*
+     * A project resume creates an Agent while the organization transaction is
+     * still open. Issuing BEGIN here would fail with "cannot start a
+     * transaction within a transaction", so joining the caller's transaction is
+     * the correct behaviour: the Agent either commits with it or rolls back
+     * with it.
+     */
+    const ownsTransaction = !this.database.isTransaction;
+    if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
     try {
       this.database.prepare('INSERT INTO agents (id, current_revision_id, archived) VALUES (?, ?, 0)')
         .run(id, revision.id);
@@ -643,9 +651,9 @@ export class SqliteTaskStore implements TaskStore {
       if (count.count === 1) {
         this.database.prepare('UPDATE agent_state SET default_agent_id = ? WHERE singleton = 1').run(id);
       }
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
     return this.getAgent(id)!;
@@ -685,7 +693,10 @@ export class SqliteTaskStore implements TaskStore {
   }
 
   archiveAgent(agentId: string): AgentRecord {
-    this.database.exec('BEGIN IMMEDIATE');
+    // Same nesting rule as `createAgent`: offboarding runs inside a Boss turn
+    // that already holds the write transaction.
+    const ownsTransaction = !this.database.isTransaction;
+    if (ownsTransaction) this.database.exec('BEGIN IMMEDIATE');
     try {
       const agent = this.getAgentRow(agentId);
       if (!agent) throw new AgentNotFoundError();
@@ -694,9 +705,9 @@ export class SqliteTaskStore implements TaskStore {
         UPDATE agent_state SET default_agent_id = NULL
         WHERE singleton = 1 AND default_agent_id = ?
       `).run(agentId);
-      this.database.exec('COMMIT');
+      if (ownsTransaction) this.database.exec('COMMIT');
     } catch (cause) {
-      this.database.exec('ROLLBACK');
+      if (ownsTransaction) this.database.exec('ROLLBACK');
       throw cause;
     }
     return this.agentRecord(agentId)!;
