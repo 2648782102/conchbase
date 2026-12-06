@@ -496,17 +496,18 @@ export class BossModeService {
      * there makes the board and any future consumer read a run that cannot
      * happen.
      */
-    for (const record of this.workerExecutions.values()) {
-      if (this.workItemCanRun(record.workItemId)) continue;
+    for (const item of platform.listWorkItems()) {
+      if (item.state !== 'open' && item.state !== 'paused' && item.state !== 'running') continue;
+      if (this.workItemCanRun(item.id)) continue;
       try {
-        const state = platform.getWorkItemDetail(record.workItemId).workItem.state;
-        if (state === 'running') platform.completeWork(record.workItemId, 'running');
-        else if (state === 'paused') platform.stopWork(record.workItemId, 'paused');
+        const state = platform.getWorkItemDetail(item.id).workItem.state;
+        if (state === 'running') platform.completeWork(item.id, 'running');
+        else if (state === 'paused') platform.stopWork(item.id, 'paused');
         else if (state === 'open') {
           // `stopWork` only accepts a running or paused item, so an unclaimed
           // open one is briefly started before it is cancelled.
-          platform.startWork(record.workItemId, 'open');
-          platform.stopWork(record.workItemId, 'running');
+          platform.startWork(item.id, 'open');
+          platform.stopWork(item.id, 'running');
         }
       } catch {
         // Stopping is best-effort; the scheduler already ignores the item.
@@ -1506,21 +1507,44 @@ export class BossModeService {
    * from the runnable set is not capacity.
    */
   private workItemCanRun(workItemId: string): boolean {
-    let owner: WorkerExecutionRecord | undefined;
+    const snapshot = this.store.get();
+    const owner = this.ownerOfWorkItem(snapshot, workItemId);
+    /*
+     * A WorkItem with no Boss record at all is not ours to judge: another part
+     * of the Runtime may own it, so it stays counted.
+     */
+    if (!owner) return true;
+    const worker = snapshot.workers.find((item) => item.id === owner.workerId);
+    if (!worker || ['offboarded', 'ended'].includes(worker.state)) return false;
+    const project = snapshot.projects.find((item) => item.id === owner.projectId);
+    return project !== undefined && project.state !== 'archived' && project.state !== 'stopped';
+  }
+
+  /**
+   * Finds which worker a WorkItem belongs to, including retired bindings.
+   *
+   * `workerExecutions` keeps only the latest binding per worker. A worker that
+   * was resumed or re-run leaves its older WorkItems behind, so the map cannot
+   * answer for them; the durable execution events still can.
+   */
+  private ownerOfWorkItem(
+    snapshot: OrganizationSnapshot,
+    workItemId: string,
+  ): { readonly workerId: string; readonly projectId: string } | undefined {
     for (const record of this.workerExecutions.values()) {
       if (record.workItemId === workItemId) {
-        owner = record;
-        break;
+        return { workerId: record.workerId, projectId: record.projectId };
       }
     }
-    // A WorkItem with no worker binding is not a Boss-managed run; keep it, so
-    // this filter never silently hides work another part of the Runtime owns.
-    if (!owner) return true;
-    const snapshot = this.store.get();
-    const worker = snapshot.workers.find((item) => item.id === owner!.workerId);
-    if (!worker || ['offboarded', 'ended'].includes(worker.state)) return false;
-    const project = snapshot.projects.find((item) => item.id === owner!.projectId);
-    return project !== undefined && project.state !== 'archived' && project.state !== 'stopped';
+    for (let index = snapshot.events.length - 1; index >= 0; index -= 1) {
+      const event = snapshot.events[index];
+      if (event?.type !== 'organization.worker_execution_recorded') continue;
+      if (String(event.data.workItemId ?? '') !== workItemId) continue;
+      const workerId = String(event.data.workerId ?? '');
+      if (!workerId) return undefined;
+      return { workerId, projectId: event.projectId };
+    }
+    return undefined;
   }
 
   private mergeHolds(coordinationHolds: readonly {
