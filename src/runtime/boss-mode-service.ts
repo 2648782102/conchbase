@@ -60,6 +60,22 @@ export const BOSS_MODE_SERVICE_VERSION = 2;
  */
 export const BOSS_UPSTREAM_PROVIDER_ID = defaultProviderId();
 
+/**
+ * Words a reply uses when it is claiming work has been handed off.
+ *
+ * The Boss writes its reply before the plan is executed, so it can promise
+ * "I have started it" while the plan contains no start at all. A reply is only
+ * a promise to the person; the ledger is the fact. When nothing was dispatched
+ * and nothing is running, that promise must be corrected before it is shown.
+ */
+const DISPATCH_CLAIM = /(?:已|已经|正在|马上|即刻)[^。！？\n]{0,12}(?:派|安排|启动|重跑|跑|执行|交给)|(?:会|将)(?:作为|在)?[^。！？\n]{0,16}(?:通知|回到|回来|汇报|汇报回|反馈)/i;
+const DISPATCH_CLAIM_CORRECTION =
+  '这轮没有实际派发新的工作：计划里没有可执行的派活步骤，我也没有启动任何员工。';
+
+function noDispatchClaimHeld(reply: string): boolean {
+  return DISPATCH_CLAIM.test(reply);
+}
+
 export interface BossModeExecution {
   readonly action: OrganizationAction;
   readonly status: 'created-agent' | 'dispatched' | 'skipped' | 'failed';
@@ -654,6 +670,22 @@ export class BossModeService {
     };
     publishAccepted();
     if (this.settleBeforeWorkers) {
+      /*
+       * No start and no running worker means the plan changed nothing. A reply
+       * that still says "I dispatched / it will report back" is then false, and
+       * the person waits for a notice that will never come. Say what actually
+       * happened instead of shipping the promise.
+       */
+      const dispatched = executions.some((execution) =>
+        execution.status === 'created-agent'
+        || execution.status === 'dispatched');
+      const running = [...this.workerExecutions.values()].some((record) => {
+        const state = this.taskService?.store.getTask(record.taskId)?.state;
+        return state === 'running' || state === 'queued' || state === 'waiting_approval';
+      });
+      const reply = !dispatched && !running && noDispatchClaimHeld(parsed.relay ?? '')
+        ? `${DISPATCH_CLAIM_CORRECTION}\n\n${parsed.relay}`
+        : parsed.relay;
       const accepted: BossModeSubmitResult = Object.freeze({
         version: BOSS_MODE_SERVICE_VERSION,
         intentId: resolvedIntentId,
@@ -663,7 +695,7 @@ export class BossModeService {
         executions,
         holds: Object.freeze([]),
         relays: Object.freeze([]),
-        reply: parsed.relay,
+        reply,
       });
       if (createdWorkers.length > 0 && this.waitForTasks) {
         void this.runWorkersInBackground(createdWorkers);

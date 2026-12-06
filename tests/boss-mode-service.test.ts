@@ -1424,3 +1424,48 @@ test('a later worker receives the earlier worker report in its task prompt', asy
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+/**
+ * A turn with no dispatch must not claim one.
+ *
+ * The Boss writes its reply before the plan runs. A live turn said it had put
+ * the same employee back to work, but the plan held only `record_intent`; the
+ * person then waited for a notice that could never arrive.
+ */
+test('a no-action turn corrects a reply that claims it dispatched work', async () => {
+  await withService(async (_service, directory) => {
+    const first = await _service.submit({ text: '开个项目', idempotencyKey: 'claim-1' });
+    assert.equal(first.state, 'accepted');
+    const replyOnly: OrganizationIntentParser = {
+      async parse(input) {
+        return Object.freeze({
+          version: 1 as const,
+          intentId: input.intentId,
+          actions: Object.freeze([]),
+          relay: '已让该员工重新跑一遍，结果会作为通知回到本会话。',
+        });
+      },
+    };
+    const taskService2 = createTaskService(path.join(directory, 'second.sqlite'), {
+      magpieBaseUrl: 'http://127.0.0.1:3425',
+      defaultModel: 'fixture-model',
+      fetch: (async (input: RequestInfo | URL) => {
+        if (String(input).endsWith('/v1/models')) {
+          return new Response(JSON.stringify({ data: [{ id: 'fixture-model' }] }), {
+            status: 200, headers: { 'content-type': 'application/json' },
+          });
+        }
+        throw new Error('unexpected fetch');
+      }) as typeof globalThis.fetch,
+    });
+    const service2 = new BossModeService(new InMemoryOrganizationStore(), taskService2, {
+      parser: replyOnly,
+      settleBeforeWorkers: true,
+      waitForTasks: false,
+      bossModelReference: { providerId: 'magpie', modelId: 'fixture-model' },
+    });
+    const result = await service2.submit({ text: '再跑一次', idempotencyKey: 'claim-2' });
+    assert.match(result.reply ?? '', /没有实际派发/);
+    await taskService2.stop();
+  });
+});
